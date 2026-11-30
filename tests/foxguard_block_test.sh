@@ -590,6 +590,39 @@ $high_code"
   commit .foxguard.yml "$rules_cfg"; publish; commit src/app.py "$high_code"
   expect "a symlink in the base's scan.rules refuses the push" 1 "$(check "$F")"
   has "and says why" "the foxguard rules of the base could not be read: rules"
+  # A symlink the base config names, or the config itself as a symlink:
+  # git gives the link's target name, not what foxguard would read.
+  setup; mkdir -p "$tmp/repo/src" "$tmp/repo/rules"; commit rules/r.yml "$rule_yml"
+  ln -s rules "$tmp/repo/rl"; gc -C "$tmp/repo" add rl
+  commit .foxguard.yml 'scan:
+  rules: rl
+  no_builtins: true'; publish; commit src/app.py "$high_code"
+  expect "scan.rules that is a symlink refuses the push" 1 "$(check "$F")"
+  has "and names it" "the foxguard scan.rules of the base is a symlink: rl"
+  setup; mkdir -p "$tmp/repo/src" "$tmp/repo/osv"; commit osv/c.json '{}'
+  ln -s c.json "$tmp/repo/osv/l.json"; gc -C "$tmp/repo" add osv/l.json
+  commit .foxguard.yml 'scan:
+  sca_cache: osv/l.json'; publish; commit src/app.py "$high_code"
+  expect "scan.sca_cache that is a symlink refuses the push" 1 "$(check "$F")"
+  has "and names it" "the foxguard scan.sca_cache of the base is a symlink: osv/l.json"
+  setup; mkdir -p "$tmp/repo/src" "$tmp/repo/real"; commit real/b.json '{"version": 1, "entries": []}'
+  ln -s real "$tmp/repo/bl"; gc -C "$tmp/repo" add bl
+  commit .foxguard.yml 'scan:
+  baseline: bl/b.json'; publish; commit src/app.py "$high_code"
+  expect "scan.baseline under a symlinked directory refuses the push" 1 "$(check "$F")"
+  has "and names it" "the foxguard baseline of the base is a symlink: bl"
+  setup; mkdir -p "$tmp/repo/src"; commit b.json '{"version": 1, "entries": []}'
+  ln -s b.json "$tmp/repo/bl.json"; gc -C "$tmp/repo" add bl.json
+  commit .foxguard.yml 'scan:
+  baseline: bl.json'; publish; commit src/app.py "$high_code"
+  expect "scan.baseline that is a symlink refuses the push" 1 "$(check "$F")"
+  has "and names it" "the foxguard baseline of the base is a symlink: bl.json"
+  setup; mkdir -p "$tmp/repo/src"; commit fg.yml 'scan:
+  disable_rules: [py/no-yaml-load]'
+  ln -s fg.yml "$tmp/repo/.foxguard.yml"; gc -C "$tmp/repo" add .foxguard.yml; gc -C "$tmp/repo" commit -q -m link
+  publish; commit src/app.py "$high_code"
+  expect "a base config that is a symlink refuses the push" 1 "$(check "$F")"
+  has "and names it" "the foxguard config of the base is a symlink: .foxguard.yml"
   # scan.sca_db and scan.sca_cache are read from the remote too.
   osv='{"id":"OSV-TEST-1","summary":"bad","affected":[{"package":{"ecosystem":"PyPI","name":"requests"},"versions":["2.0.0"]}],"database_specific":{"severity":"HIGH"}}'
   for key in sca_db sca_cache; do

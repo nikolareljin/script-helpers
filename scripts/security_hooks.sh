@@ -996,6 +996,21 @@ sec_foxguard_script_ext() {
   echo '?'
 }
 
+# sec_foxguard_base_link <commit> <path>: print the first part of <path>
+# (itself or a directory above it) that is a symlink at <commit>. Return 1
+# when there is none. foxguard follows a link; git gives its target's name.
+sec_foxguard_base_link() {
+  local part="" rest="$2" mode
+  while [[ -n "$rest" ]]; do
+    part="${part:+$part/}${rest%%/*}"
+    [[ "$rest" == */* ]] && rest="${rest#*/}" || rest=""
+    [[ "$part" == . || "$part" == "${part%/.}/." ]] && continue
+    mode="$(git ls-tree --full-tree "$1" -- "$part" 2>/dev/null)"
+    if [[ "${mode%% *}" == 120000 ]]; then printf '%s\n' "$part"; return 0; fi
+  done
+  return 1
+}
+
 # sec_foxguard_base_rules <commit> <path> <out>: the regular files of <path>
 # (a file or a directory, "." for the whole tree) at <commit> written under
 # <out>/<path>. Return 1 when there are none, one is a symlink or a
@@ -1347,6 +1362,10 @@ sec_foxguard_block() (
     : > "$d/config.base"; : > "$d/config.tip"
     cbase="$(sed -n 1p "$d/bases")"
     for name in .foxguard.yml .foxguard.yaml foxguard.yml foxguard.yaml; do
+      if [[ -n "$cbase" && ! -s "$d/config.base" ]] && link="$(sec_foxguard_base_link "$cbase" "$name")"; then
+        sec_foxguard_refuse "$level" "the foxguard config of the base is a symlink: $link" \
+          "Commit $name to the remote as a regular file"; exit 1
+      fi
       if [[ -n "$cbase" && ! -s "$d/config.base" && "$(git cat-file -t "$cbase:$name" 2>/dev/null)" == blob ]]; then
         # Half a config, or none, would judge the push by other rules.
         git cat-file blob "$cbase:$name" > "$d/config" \
@@ -1370,6 +1389,11 @@ sec_foxguard_block() (
     if [[ -s "$d/config.base" ]]; then
       bpath="$("$py" -I "$helper" --config-baseline "$d/config" < /dev/null)" \
         || { sec_foxguard_refuse "$level" "the foxguard config of the base could not be read" "$yamlfix"; exit 1; }
+      # A symlink's blob is its target's name, not the baseline foxguard reads.
+      if [[ -n "$bpath" ]] && link="$(sec_foxguard_base_link "$cbase" "$bpath")"; then
+        sec_foxguard_refuse "$level" "the foxguard baseline of the base is a symlink: $link" \
+          "Commit scan.baseline of the remote's foxguard config to the remote as a regular file"; exit 1
+      fi
       if [[ -n "$bpath" && "$(git cat-file -t "$cbase:$bpath" 2>/dev/null)" == blob ]]; then
         git cat-file blob "$cbase:$bpath" > "$d/baseline" \
           || { sec_foxguard_refuse "$level" "the foxguard baseline of the base could not be read" "$tmpfix"; exit 1; }
@@ -1393,7 +1417,11 @@ sec_foxguard_block() (
         case "$rpath" in
           '') ;;
           /*) xargs_fox+=("--${key//_/-}" "$rpath") ;;  # a path on this machine, read as before
-          *) xargs_fox+=("--${key//_/-}" "$d/$key/$rpath")
+          *) if link="$(sec_foxguard_base_link "$cbase" "$rpath")"; then
+               sec_foxguard_refuse "$level" "the foxguard scan.$key of the base is a symlink: $link" \
+                 "Commit scan.$key of the remote's foxguard config to the remote as regular files"; exit 1
+             fi
+             xargs_fox+=("--${key//_/-}" "$d/$key/$rpath")
              if ! sec_foxguard_base_rules "$cbase" "$rpath" "$d/$key"; then
                # foxguard fails on rules or a database it cannot read;
                # a cache it does not find is one it starts empty.

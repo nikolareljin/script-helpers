@@ -37,7 +37,8 @@ is read; anything else exits 2.
 is printed as it is, one that leaves the directory exits 5, and the
 directory itself is ".". --config-key reads scan.sca_db or scan.sca_cache
 instead. A value that is not a string exits 2: foxguard reads a number,
-a boolean or a date as a path.
+a boolean or a date as a path; so does a config, or a scan:, that is
+not a mapping.
 
 Exit codes: 0 nothing blocks; 3 a new finding at or above --level; 2 a report
     could not be read, or anything else went wrong (never read as a pass).
@@ -165,8 +166,13 @@ def scan_value(text, key):
             data = yaml.safe_load(text)
         except yaml.YAMLError as exc:
             raise Unreadable(exc) from exc
-        scan = data.get("scan") if isinstance(data, dict) else None
-        value = scan.get(key) if isinstance(scan, dict) else None
+        # foxguard fails on these; say why here rather than after the scan.
+        if data is not None and not isinstance(data, dict):
+            raise Unreadable("the config is not a mapping")
+        scan = data.get("scan") if data else None
+        if scan is not None and not isinstance(scan, dict):
+            raise Unreadable(f"scan is not a mapping: {scan!r}")
+        value = scan.get(key) if scan else None
         if value is None or isinstance(value, str):
             return value
         # foxguard reads a number, a boolean or a date as a path ("123",
@@ -193,7 +199,7 @@ def scan_value(text, key):
             if body in ("---", "..."):
                 in_scan, indent = False, None
                 continue
-            if not re.fullmatch(r"[A-Za-z_][\w-]*:(\s.*)?", body) or (body.startswith("scan") and body != "scan:"):
+            if not re.fullmatch(r"[A-Za-z_][\w-]*:(\s.*)?", body) or (body.split(":", 1)[0] == "scan" and body != "scan:"):
                 raise Unreadable(body)
             in_scan, indent = body == "scan:", None
             continue

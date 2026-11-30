@@ -297,6 +297,28 @@ for v in 123 true 2024-01-01; do
       || error "--config-rules: rules: $v without PyYAML: want '$v' rc 0, got '$out' rc $rc"
   fi
 done
+# A config, or a scan:, that is not a mapping exits 2 with or without PyYAML:
+# read as unset, foxguard would be left to read the pushed rules.
+cr "a top-level list" '- scan\n' '' 2
+cr "a top-level string" 'just text\n' '' 2
+cr "scan: a list" 'scan: [rules]\n' '' 2
+cr "scan: a number" 'scan: 5\n' '' 2
+cr "a top-level key that starts with scan" 'scanner: 1\nscan:\n  rules: r\n' r 0
+cr "scan: null is unset" 'scan:\n' '' 0
+# PyYAML only: tags, anchors and aliases resolve as foxguard reads them.
+pyr() {  # <description> <config text> <want> <want rc>
+  local got rc=0
+  printf '%b' "$2" > "$tmp/py.yml"
+  got="$("$py" -I "$helper" --config-rules "$tmp/py.yml" 2>/dev/null)" || rc=$?
+  [[ "$got" == "$3" && "$rc" == "$4" ]] && ok "--config-rules with PyYAML: $1" || error "--config-rules with PyYAML: $1: want '$3' rc $4, got '$got' rc $rc"
+}
+if "$py" -I -c 'import yaml' 2>/dev/null; then
+  pyr "!!str" 'scan:\n  rules: !!str r\n' r 0
+  pyr "an alias" 'a: &x r\nscan:\n  rules: *x\n' r 0
+  pyr "an aliased scan" 's: &m\n  rules: r\nscan: *m\n' r 0
+  pyr "!!binary is not a string" 'scan:\n  rules: !!binary cg==\n' '' 2
+  pyr "an unknown tag" 'scan:\n  rules: !foo r\n' '' 2
+fi
 printf 'scan:\n  sca_db: db/osv.json\n  rules: r\n' > "$tmp/kd.yml"
 [[ "$("$py" -I "$helper" --config-rules "$tmp/kd.yml" --config-key sca_db)" == db/osv.json ]] \
   && ok "--config-key sca_db" || error "--config-key sca_db did not print scan.sca_db"
