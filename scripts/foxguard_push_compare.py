@@ -5,7 +5,7 @@ USAGE: foxguard_push_compare.py --level <critical|high|medium|low>
        [--base-absent <list> ...] [--allow-unscanned] [--base-incomplete]
        foxguard_push_compare.py --names <list>
        foxguard_push_compare.py --config-baseline <config>
-       foxguard_push_compare.py --config-rules <config>
+       foxguard_push_compare.py --config-rules <config> [--config-key <key>]
 
 Reads foxguard JSON reports (`foxguard --format json`), each a file or a
 directory of them. A tip finding is new
@@ -34,7 +34,9 @@ to the config's directory, or nothing: none set, one that leaves that
 directory, or a config it cannot read. Without PyYAML only block-style YAML
 is read; anything else exits 2.
 --config-rules prints scan.rules the same way, except that an absolute path
-is printed as it is and one that leaves the directory exits 5.
+is printed as it is, one that leaves the directory exits 5, and the
+directory itself is ".". --config-key reads scan.sca_db or scan.sca_cache
+instead. A number or a boolean exits 2: foxguard reads it as a path.
 
 Exit codes: 0 nothing blocks; 3 a new finding at or above --level; 2 a report
     could not be read, or anything else went wrong (never read as a pass).
@@ -164,11 +166,18 @@ def scan_value(text, key):
             return None
         scan = data.get("scan") if isinstance(data, dict) else None
         value = scan.get(key) if isinstance(scan, dict) else None
-        return value if isinstance(value, str) else None
+        if value is None or isinstance(value, str):
+            return value
+        # foxguard reads a number or a boolean as a path ("123", "true"),
+        # and PyYAML does not spell them as foxguard does ("yes", "1e3").
+        if isinstance(value, (bool, int, float)):
+            raise Unreadable(f"scan.{key} is not a string: {value!r}")
+        return None
     # Without PyYAML: block style only ("scan:" then "  <key>: <path>").
     # Anything else raises: a scan.rules read as unset would leave foxguard
     # to read the rules from the pushed files.
-    in_scan, indent, found = False, None, None
+    # seen: "<key>:" was read; found: its value, None when it has none.
+    in_scan, indent, seen, found = False, None, False, None
     for line in text.splitlines():
         if line[: len(line) - len(line.lstrip())].count("\t"):
             raise Unreadable("a tab in the indentation")
@@ -176,11 +185,11 @@ def scan_value(text, key):
         if not body.strip():
             continue
         lead = len(body) - len(body.lstrip(" "))
-        if found is not None:
+        if seen:
             # A value continued on the lines below "<key>:".
             if lead > indent:
                 raise Unreadable(body)
-            return found or None
+            return found
         if lead == 0:
             if body in ("---", "..."):
                 in_scan, indent = False, None
@@ -200,14 +209,19 @@ def scan_value(text, key):
         match = re.fullmatch(re.escape(key) + r"\s*:(?:\s+(.*))?", body.strip())
         if match:
             value = (match.group(1) or "").strip()
+            seen = True
             if value[:1] in ("'", '"'):
                 if len(value) < 2 or value[-1] != value[0]:
                     raise Unreadable(body)
-                value = value[1:-1]
+                # '' is a path to foxguard: the config's directory.
+                found = value[1:-1]
             elif value[:1] in tuple("|>&*!{[%@`"):
                 raise Unreadable(body)
-            found = value
-    return found or None
+            elif value in ("", "~", "null", "Null", "NULL"):
+                found = None
+            else:
+                found = value
+    return found
 
 
 class OutsideError(Exception):
@@ -223,14 +237,20 @@ def config_path(path, key):
     # absolute path, or one that leaves the directory, raises OutsideError.
     with Path(path).open(encoding="utf-8") as handle:
         value = scan_value(handle.read(), key)
-    if not value:
+    if value is None:
         return ""
     if "\n" in value or "\t" in value or value.startswith("/"):
         raise OutsideError(value)
-    parts = [p for p in value.split("/") if p not in ("", ".")]
-    if ".." in parts:
-        raise OutsideError(value)
-    return "/".join(parts)
+    parts = []
+    for part in value.split("/"):
+        if part == "..":
+            if not parts:
+                raise OutsideError(value)
+            parts.pop()
+        elif part not in ("", "."):
+            parts.append(part)
+    # "." is the config's directory itself, not unset.
+    return "/".join(parts) or "."
 
 
 def config_baseline(path):
@@ -250,6 +270,7 @@ def main():
     parser.add_argument("--names")
     parser.add_argument("--config-baseline")
     parser.add_argument("--config-rules")
+    parser.add_argument("--config-key", choices=("rules", "sca_db", "sca_cache"))
     parser.add_argument("--level", choices=sorted(RANK))
     parser.add_argument("--tip")
     # Kept in command-line order: each --base-unscanned and --base-absent
@@ -266,7 +287,7 @@ def main():
     # carriage return.
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     if args.config_baseline is not None:
-        if args.names is not None or args.config_rules is not None or args.level or args.tip or args.reports or args.allow_unscanned or args.base_incomplete:
+        if args.names is not None or args.config_rules is not None or args.config_key or args.level or args.tip or args.reports or args.allow_unscanned or args.base_incomplete:
             parser.error("--config-baseline takes no other argument")
         try:
             value = config_baseline(args.config_baseline)
@@ -280,18 +301,20 @@ def main():
         if args.names is not None or args.config_baseline is not None or args.level or args.tip or args.reports or args.allow_unscanned or args.base_incomplete:
             parser.error("--config-rules takes no other argument")
         try:
-            value = config_path(args.config_rules, "rules")
+            value = config_path(args.config_rules, args.config_key or "rules")
         except (OSError, UnicodeDecodeError, Unreadable) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
         except OutsideError as exc:
             value = str(exc)
             if not value.startswith("/") or "\n" in value or "\t" in value:
-                print(f"error: scan.rules leaves the config's directory: {value!r}", file=sys.stderr)
+                print(f"error: scan.{args.config_key or 'rules'} leaves the config's directory: {value!r}", file=sys.stderr)
                 return 5
         if value:
             print(value)
         return 0
+    if args.config_key:
+        parser.error("--config-key takes --config-rules")
     if args.names is not None:
         if args.level or args.tip or args.reports or args.allow_unscanned or args.base_incomplete:
             parser.error("--names takes no other argument")

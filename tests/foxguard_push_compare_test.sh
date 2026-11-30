@@ -266,6 +266,11 @@ cr "relative" 'scan:\n  rules: ./rules/\n  baseline: b.json\n' rules 0
 cr "none set" 'scan:\n  baseline: b.json\n' '' 0
 cr "absolute is kept" 'scan:\n  rules: /opt/rules\n' /opt/rules 0
 cr "outside the config directory" 'scan:\n  rules: ../rules\n' '' 5
+cr "the config's directory" 'scan:\n  rules: ./\n' . 0
+cr "an empty string is the config's directory" "scan:\\n  rules: ''\\n" . 0
+cr "null is unset" 'scan:\n  rules: ~\n' '' 0
+cr "a .. that stays inside" 'scan:\n  rules: a/../rules\n' rules 0
+cr "a .. that leaves" 'scan:\n  rules: a/../../rules\n' '' 5
 # Without PyYAML, YAML it cannot read in full exits 2: read as unset, scan.rules
 # would leave foxguard to read the pushed rules.
 nyrc() {  # <description> <config text>
@@ -280,6 +285,15 @@ nyrc "a value on the next line" 'scan:\n  rules:\n    r\n'
 nyrc "a continued value" 'scan:\n  rules: a\n    b\n'
 nyrc "a quoted value with a hash" 'scan:\n  rules: "a # b"\n'
 nyrc "a tab in the indentation" 'scan:\n\trules: r\n'
+# With PyYAML, a number or a boolean exits 2: foxguard reads it as a path.
+for v in 123 true; do
+  printf 'scan:\n  rules: %s\n' "$v" > "$tmp/nb.yml"; rc=0
+  "$py" -I "$helper" --config-rules "$tmp/nb.yml" >/dev/null 2>&1 || rc=$?
+  [[ "$rc" -eq 2 ]] && ok "--config-rules: rules: $v exits 2" || error "--config-rules: rules: $v: want exit 2, got $rc"
+done
+printf 'scan:\n  sca_db: db/osv.json\n  rules: r\n' > "$tmp/kd.yml"
+[[ "$("$py" -I "$helper" --config-rules "$tmp/kd.yml" --config-key sca_db)" == db/osv.json ]] \
+  && ok "--config-key sca_db" || error "--config-key sca_db did not print scan.sca_db"
 "$py" -I "$helper" --config-baseline "$tmp/nothere.yml" >/dev/null 2>&1
 [[ $? -eq 2 ]] && ok "--config-baseline: a missing config exits 2" || error "--config-baseline: a missing config did not exit 2"
 

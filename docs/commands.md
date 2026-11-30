@@ -2673,7 +2673,7 @@ Usage: foxguard_push_compare.py --level <critical|high|medium|low>
        [--base-absent <list> ...] [--allow-unscanned] [--base-incomplete]
        foxguard_push_compare.py --names <list>
        foxguard_push_compare.py --config-baseline <config>
-       foxguard_push_compare.py --config-rules <config>
+       foxguard_push_compare.py --config-rules <config> [--config-key <key>]
 ```
 
 Exit codes:

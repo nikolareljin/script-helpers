@@ -531,7 +531,46 @@ $high_code"
   no_builtins: true'; publish
   commit src/app.py "$high_code"
   expect "scan.rules outside the repository refuses the push" 1 "$(check "$F")"
-  has "and says why" "the foxguard rules of the base could not be read"
+  has "and says why" "scan.rules leaves the repository"
+  # scan.rules naming the config's own directory ("." or '') is the whole
+  # base tree, not unset: unset, foxguard would read the pushed tree.
+  for rv in . "''"; do
+    setup; mkdir -p "$tmp/repo/src"; commit r.yml "$rule_yml"; commit .foxguard.yml "scan:
+  rules: $rv
+  no_builtins: true"; publish
+    commit src/app.py "$high_code"; commit r.yml 'rules: []'
+    expect "scan.rules: $rv: pushed rules do not replace the remote's" 1 "$(check "$F")"
+    has "the remote's rule blocks" "src/app.py:3 semgrep/base-yaml (new)"
+  done
+  # A symlink in the base's rules is not dropped without a word.
+  setup; mkdir -p "$tmp/repo/src" "$tmp/repo/rules"; commit rules/r.yml "$rule_yml"
+  ln -s r.yml "$tmp/repo/rules/s.yml"; gc -C "$tmp/repo" add rules/s.yml
+  commit .foxguard.yml "$rules_cfg"; publish; commit src/app.py "$high_code"
+  expect "a symlink in the base's scan.rules refuses the push" 1 "$(check "$F")"
+  has "and says why" "the foxguard rules of the base could not be read: rules"
+  # scan.sca_db and scan.sca_cache are read from the remote too.
+  osv='{"id":"OSV-TEST-1","summary":"bad","affected":[{"package":{"ecosystem":"PyPI","name":"requests"},"versions":["2.0.0"]}],"database_specific":{"severity":"HIGH"}}'
+  for key in sca_db sca_cache; do
+    if [[ "$key" == sca_db ]]; then kbody="$osv"; else kbody="{\"schema_version\": 1, \"entries\": {\"PyPI|requests|2.0.0\": [$osv]}}"; fi
+    kline="$key: osv/$key.json"; kfile="osv/$key.json"
+    setup; mkdir -p "$tmp/repo/osv"; commit "$kfile" "$kbody"; commit .foxguard.yml "scan:
+  sca: true
+  sca_offline: true
+  $kline"; publish
+    commit requirements.txt 'requests==2.0.0'
+    expect "${kline%%:*} of the remote finds the vulnerable package" 1 "$(check "$F")"
+    if [[ "$key" == sca_db ]]; then commit "$kfile" ''; else commit "$kfile" '{"schema_version": 1, "entries": {}}'; fi
+    expect "a pushed ${kline%%:*} does not replace the remote's" 1 "$(check "$F")"
+    has "the advisory blocks" "requirements.txt"
+  done
+  # A scan.sca_db the remote does not have refuses the push with the reason.
+  setup; commit .foxguard.yml "scan:
+  sca: true
+  sca_offline: true
+  sca_db: osv/none.json"; publish
+  commit requirements.txt 'requests==2.0.0'
+  expect "scan.sca_db the remote does not have refuses the push" 1 "$(check "$F")"
+  has "and says why" "the foxguard scan.sca_db of the base could not be read: osv/none.json"
 
   # A merge whose resolution adds a finding neither parent has.
   setup; publish
