@@ -285,9 +285,9 @@ nyrc "a value on the next line" 'scan:\n  rules:\n    r\n'
 nyrc "a continued value" 'scan:\n  rules: a\n    b\n'
 nyrc "a quoted value with a hash" 'scan:\n  rules: "a # b"\n'
 nyrc "a tab in the indentation" 'scan:\n\trules: r\n'
-# With PyYAML, a number or a boolean exits 2: foxguard reads it as a path.
+# With PyYAML, a number, a boolean or a date exits 2: foxguard reads it as a path.
 # Without it, the text itself is the path, as foxguard reads it.
-for v in 123 true; do
+for v in 123 true 2024-01-01; do
   printf 'scan:\n  rules: %s\n' "$v" > "$tmp/nb.yml"; rc=0
   out="$("$py" -I "$helper" --config-rules "$tmp/nb.yml" 2>/dev/null)" || rc=$?
   if "$py" -I -c 'import yaml' 2>/dev/null; then

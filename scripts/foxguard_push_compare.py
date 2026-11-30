@@ -36,7 +36,8 @@ is read; anything else exits 2.
 --config-rules prints scan.rules the same way, except that an absolute path
 is printed as it is, one that leaves the directory exits 5, and the
 directory itself is ".". --config-key reads scan.sca_db or scan.sca_cache
-instead. A number or a boolean exits 2: foxguard reads it as a path.
+instead. A value that is not a string exits 2: foxguard reads a number,
+a boolean or a date as a path.
 
 Exit codes: 0 nothing blocks; 3 a new finding at or above --level; 2 a report
     could not be read, or anything else went wrong (never read as a pass).
@@ -162,17 +163,15 @@ def scan_value(text, key):
     if yaml is not None:
         try:
             data = yaml.safe_load(text)
-        except yaml.YAMLError:
-            return None
+        except yaml.YAMLError as exc:
+            raise Unreadable(exc) from exc
         scan = data.get("scan") if isinstance(data, dict) else None
         value = scan.get(key) if isinstance(scan, dict) else None
         if value is None or isinstance(value, str):
             return value
-        # foxguard reads a number or a boolean as a path ("123", "true"),
-        # and PyYAML does not spell them as foxguard does ("yes", "1e3").
-        if isinstance(value, (bool, int, float)):
-            raise Unreadable(f"scan.{key} is not a string: {value!r}")
-        return None
+        # foxguard reads a number, a boolean or a date as a path ("123",
+        # "2024-01-01"), and PyYAML does not spell them as foxguard does.
+        raise Unreadable(f"scan.{key} is not a string: {value!r}")
     # Without PyYAML: block style only ("scan:" then "  <key>: <path>").
     # Anything else raises: a scan.rules read as unset would leave foxguard
     # to read the rules from the pushed files.
