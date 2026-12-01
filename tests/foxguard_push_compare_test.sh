@@ -241,5 +241,89 @@ else
   error "sec_foxguard_show and shown() disagree: $(cat "$tmp/out")"
 fi
 
+# --config-baseline: scan.baseline of a config, with PyYAML and without.
+cb() {  # <description> <config text> <want>
+  local got nyg
+  printf '%b' "$2" > "$tmp/cb.yml"
+  got="$("$py" -I "$helper" --config-baseline "$tmp/cb.yml")"
+  nyg="$("$py" -I -c 'import sys; sys.modules["yaml"] = None; h, c = sys.argv[1:3]; sys.argv = [h, "--config-baseline", c]; exec(compile(open(h).read(), h, "exec"))' "$helper" "$tmp/cb.yml")"
+  if [[ "$got" == "$3" && "$nyg" == "$3" ]]; then ok "--config-baseline: $1"; else error "--config-baseline: $1: want '$3', got '$got' / without PyYAML '$nyg'"; fi
+}
+cb "block style" 'scan:\n  baseline: .foxguard/baseline.json\n' .foxguard/baseline.json
+cb "quoted, ./ and a comment" 'scan:\n  disable_rules: [x]\n  baseline: "./b.json"  # here\n' b.json
+cb "none set" 'scan:\n  disable_rules: [x]\n' ''
+cb "a nested key is not it" 'scan:\n  ignore_rules:\n    - path: a\n      baseline: z\n' ''
+cb "outside the config directory" 'scan:\n  baseline: ../b.json\n' ''
+cb "absolute" 'scan:\n  baseline: /etc/b.json\n' ''
+cr() {  # <description> <config text> <want> <want rc>
+  local got nyg rc=0 nrc=0
+  printf '%b' "$2" > "$tmp/cr.yml"
+  got="$("$py" -I "$helper" --config-rules "$tmp/cr.yml" 2>/dev/null)" || rc=$?
+  nyg="$("$py" -I -c 'import sys; sys.modules["yaml"] = None; h, c = sys.argv[1:3]; sys.argv = [h, "--config-rules", c]; exec(compile(open(h).read(), h, "exec"))' "$helper" "$tmp/cr.yml" 2>/dev/null)" || nrc=$?
+  if [[ "$got" == "$3" && "$nyg" == "$3" && "$rc" == "$4" && "$nrc" == "$4" ]]; then ok "--config-rules: $1"; else error "--config-rules: $1: want '$3' rc $4, got '$got' rc $rc / without PyYAML '$nyg' rc $nrc"; fi
+}
+cr "relative" 'scan:\n  rules: ./rules/\n  baseline: b.json\n' rules 0
+cr "none set" 'scan:\n  baseline: b.json\n' '' 0
+cr "absolute is kept" 'scan:\n  rules: /opt/rules\n' /opt/rules 0
+cr "outside the config directory" 'scan:\n  rules: ../rules\n' '' 5
+cr "the config's directory" 'scan:\n  rules: ./\n' . 0
+cr "an empty string is the config's directory" "scan:\\n  rules: ''\\n" . 0
+cr "null is unset" 'scan:\n  rules: ~\n' '' 0
+cr "a .. that stays inside" 'scan:\n  rules: a/../rules\n' rules 0
+cr "a .. that leaves" 'scan:\n  rules: a/../../rules\n' '' 5
+# Without PyYAML, YAML it cannot read in full exits 2: read as unset, scan.rules
+# would leave foxguard to read the pushed rules.
+nyrc() {  # <description> <config text>
+  local rc=0
+  printf '%b' "$2" > "$tmp/ny.yml"
+  "$py" -I -c 'import sys; sys.modules["yaml"] = None; h, c = sys.argv[1:3]; sys.argv = [h, "--config-rules", c]; exec(compile(open(h).read(), h, "exec"))' "$helper" "$tmp/ny.yml" >/dev/null 2>&1 || rc=$?
+  [[ "$rc" -eq 2 ]] && ok "without PyYAML: $1 exits 2" || error "without PyYAML: $1: want exit 2, got $rc"
+}
+nyrc "flow style" 'scan: {rules: r}\n'
+nyrc "a quoted key" '"scan":\n  rules: r\n'
+nyrc "a value on the next line" 'scan:\n  rules:\n    r\n'
+nyrc "a continued value" 'scan:\n  rules: a\n    b\n'
+nyrc "a quoted value with a hash" 'scan:\n  rules: "a # b"\n'
+nyrc "a tab in the indentation" 'scan:\n\trules: r\n'
+# With PyYAML, a number, a boolean or a date exits 2: foxguard reads it as a path.
+# Without it, the text itself is the path, as foxguard reads it.
+for v in 123 true 2024-01-01; do
+  printf 'scan:\n  rules: %s\n' "$v" > "$tmp/nb.yml"; rc=0
+  out="$("$py" -I "$helper" --config-rules "$tmp/nb.yml" 2>/dev/null)" || rc=$?
+  if "$py" -I -c 'import yaml' 2>/dev/null; then
+    [[ "$rc" -eq 2 ]] && ok "--config-rules: rules: $v exits 2" || error "--config-rules: rules: $v: want exit 2, got $rc"
+  else
+    [[ "$rc" -eq 0 && "$out" == "$v" ]] && ok "--config-rules: rules: $v is a path without PyYAML" \
+      || error "--config-rules: rules: $v without PyYAML: want '$v' rc 0, got '$out' rc $rc"
+  fi
+done
+# A config, or a scan:, that is not a mapping exits 2 with or without PyYAML:
+# read as unset, foxguard would be left to read the pushed rules.
+cr "a top-level list" '- scan\n' '' 2
+cr "a top-level string" 'just text\n' '' 2
+cr "scan: a list" 'scan: [rules]\n' '' 2
+cr "scan: a number" 'scan: 5\n' '' 2
+cr "a top-level key that starts with scan" 'scanner: 1\nscan:\n  rules: r\n' r 0
+cr "scan: null is unset" 'scan:\n' '' 0
+# PyYAML only: tags, anchors and aliases resolve as foxguard reads them.
+pyr() {  # <description> <config text> <want> <want rc>
+  local got rc=0
+  printf '%b' "$2" > "$tmp/py.yml"
+  got="$("$py" -I "$helper" --config-rules "$tmp/py.yml" 2>/dev/null)" || rc=$?
+  [[ "$got" == "$3" && "$rc" == "$4" ]] && ok "--config-rules with PyYAML: $1" || error "--config-rules with PyYAML: $1: want '$3' rc $4, got '$got' rc $rc"
+}
+if "$py" -I -c 'import yaml' 2>/dev/null; then
+  pyr "!!str" 'scan:\n  rules: !!str r\n' r 0
+  pyr "an alias" 'a: &x r\nscan:\n  rules: *x\n' r 0
+  pyr "an aliased scan" 's: &m\n  rules: r\nscan: *m\n' r 0
+  pyr "!!binary is not a string" 'scan:\n  rules: !!binary cg==\n' '' 2
+  pyr "an unknown tag" 'scan:\n  rules: !foo r\n' '' 2
+fi
+printf 'scan:\n  sca_db: db/osv.json\n  rules: r\n' > "$tmp/kd.yml"
+[[ "$("$py" -I "$helper" --config-rules "$tmp/kd.yml" --config-key sca_db)" == db/osv.json ]] \
+  && ok "--config-key sca_db" || error "--config-key sca_db did not print scan.sca_db"
+"$py" -I "$helper" --config-baseline "$tmp/nothere.yml" >/dev/null 2>&1
+[[ $? -eq 2 ]] && ok "--config-baseline: a missing config exits 2" || error "--config-baseline: a missing config did not exit 2"
+
 if [[ "$failures" -gt 0 ]]; then note "$failures failure(s)"; exit 1; fi
 note "all passed"
