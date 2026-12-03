@@ -68,7 +68,9 @@ echo "\$*" >> "\$STORE/openssl_argv"
 # P12_EXTRA_KEY: a key put before the .p12's own, as in a file exported
 # with two identities.
 case " \$* " in
-  *" -nocerts "*) [ -n "\${P12_EXTRA_KEY:-}" ] && cat "\$P12_EXTRA_KEY" ;;
+  *" -nocerts "*) [ -n "\${P12_EXTRA_KEY:-}" ] && cat "\$P12_EXTRA_KEY"
+    # P12_NOCERTS_ERR: fail the key read with this stderr.
+    if [ -n "\${P12_NOCERTS_ERR:-}" ]; then cat "\$P12_NOCERTS_ERR" >&2; exit 1; fi ;;
 esac
 exec "$real_openssl" "\$@"
 STUB
@@ -264,6 +266,21 @@ if [ -n "$real_openssl" ]; then
   # Without a MAC any password passes -noout; the key decrypt must catch it.
   make_p12 "$tmp/nomac.p12" p12-pw-value -nomac || error "pkcs12 -export -nomac failed"
   p12_refused "p12 without a MAC, wrong password" "wrong APPLE_CERTIFICATE_PASSWORD" "$tmp/nomac.p12" wrong-p12-pw
+  # About 1 run in 200 the wrong password decrypts to valid padding: no
+  # "bad decrypt", only an ASN.1 decode error after the MAC warning.
+  cat > "$tmp/nomac_asn1.err" <<'ERR'
+Warning: MAC is absent!
+Error outputting keys and certificates
+40373D7261760000:error:1180006C:PKCS12 routines:PKCS12_verify_mac:mac absent:../crypto/pkcs12/p12_mutl.c:192:
+40373D7261760000:error:0680007B:asn1 encoding routines:ASN1_get_object:header too long:../crypto/asn1/asn1_lib.c:105:
+40373D7261760000:error:11800065:PKCS12 routines:PKCS12_item_decrypt_d2i_ex:decode error:../crypto/pkcs12/p12_decr.c:158:
+ERR
+  P12_NOCERTS_ERR="$tmp/nomac_asn1.err" p12_refused "p12 without a MAC, wrong password, ASN.1 error" \
+    "wrong APPLE_CERTIFICATE_PASSWORD" "$tmp/nomac.p12" wrong-p12-pw
+  # Any other failure names the first line that is not the MAC warning.
+  printf 'Warning: MAC is absent!\nError outputting keys and certificates\n' > "$tmp/nomac_other.err"
+  P12_NOCERTS_ERR="$tmp/nomac_other.err" p12_refused "p12 without a MAC, other error" \
+    "openssl cannot read --apple-p12: Error outputting keys" "$tmp/nomac.p12" p12-pw-value
   long="$(printf '%01100d' 0)"
   p12_refused "password over 1023 bytes" "longer than the 1023 bytes" "$tmp/cert.p12" "$long"
   make_p12 "$tmp/nocert.p12" p12-pw-value -nocerts 2>/dev/null \
