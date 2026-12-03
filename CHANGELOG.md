@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Fixed
+
+- **The foxguard push gate no longer refuses a push that changes `gradlew`.** Since 0.67.5 a file foxguard does not read for its name is scanned by its `#!` line, and one with no extension that foxguard could not parse was a skip that refused the push. foxguard 0.14.2 does not parse `for arg do`, which Gradle's stock `gradlew` (`#!/bin/sh`) has, so every wrapper update was refused. Such a file is now printed as `not scanned: warning: skipping gradlew (parse error)` and counted, and does not refuse the push, as a script with an extension that does not parse already is (`entry.sh.j2`); as a base copy it is unscanned, so a finding in the new file blocks as `the base copy could not be scanned`. Only a parse error, and only in a file told by its `#!` line: one that is too large or not UTF-8 refuses, as does any file foxguard reads by its name. At `off` nothing changes: `not scanned: gradlew (script)`, counted in the `foxguard did NOT read N of M` warning. Tests: `tests/foxguard_block_test.sh` (fail without the fix), fixture `tests/fixtures/gradlew_for_arg_do`. Closes https://github.com/nikolareljin/script-helpers/issues/317
+
 ## 2026-12-03 — v0.67.5
 
 ### Fixed

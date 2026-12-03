@@ -1,0 +1,7 @@
+#!/bin/sh
+# The construct of Gradle's stock gradlew that foxguard 0.14.2 does not parse:
+# "for arg do", a loop over "$@" with no "in". Valid POSIX shell.
+# Read by tests/foxguard_block_test.sh. No extension: it is told by its "#!".
+for arg do
+    printf '%s\n' "$arg"
+done

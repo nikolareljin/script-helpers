@@ -165,12 +165,12 @@ SCRIPT_HELPERS_FOXGUARD_BLOCK=critical git push
   that starts with `#!` and names `sh`, `bash`, `dash`, `ash`, `python*`,
   `pypy*`, `ruby`, `node`, `nodejs` or `php` (after `env`, its options and
   assignments) is scanned as a copy named with that language's extension
-  (`deploy.sh`) and reported under its own name. One with no extension that
-  foxguard cannot read is a skip, and refuses the push. One with an
-  extension that does not parse (`entry.sh.j2`, `run.erb`) is a template as
-  often as not: it is named as `not scanned` and does not refuse the push,
-  and as a base copy it is unscanned. Only a parse error is taken so: such a
-  script that is too large or not UTF-8 refuses the push. A script in
+  (`deploy.sh`) and reported under its own name. One foxguard cannot parse
+  is a template as often as not (`entry.sh.j2`, `run.erb`), or shell
+  foxguard does not read (Gradle's `gradlew`: `for arg do`): it is named as
+  `not scanned` and counted, and does not refuse the push, and as a base
+  copy it is unscanned. Only a parse error is taken so: such a script that
+  is too large or not UTF-8 refuses the push. A script in
   another language (`zsh`, `perl`) is not a skip. At `off` no copy is
   scanned: such a script is named as `not scanned: <path> (script)`.
   A file whose first line cannot be read is a skip and refuses the push

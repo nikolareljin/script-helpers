@@ -1273,18 +1273,56 @@ for f (*.c) print \$f" N
 $high_code"
   expect "a new finding in a Python script named .cgi blocks" 1 "$(check "$F")"
   has "under its own name" "BLOCK (foxguard): high tool.cgi:4 py/no-yaml-load (new)"
+  # A script told by its first line that foxguard cannot parse is named, and
+  # the push is not refused for it: foxguard 0.14.2 does not parse "for arg
+  # do", which Gradle's stock gradlew has, so a wrapper update was refused.
+  setup; publish; cat < "$ROOT_DIR/tests/fixtures/gradlew_for_arg_do" > "$tmp/repo/gradlew"
+  gc -C "$tmp/repo" add gradlew; gc -C "$tmp/repo" commit -q -m gradlew
+  if sh -n "$tmp/repo/gradlew" 2>/dev/null; then ok "the gradlew fixture is valid shell"; else error "the gradlew fixture is not valid shell"; fi
+  cat < "$tmp/repo/gradlew" > "$tmp/gradlew.sh"
+  got="$(cd "$tmp" && "$real_fox" -- gradlew.sh 2>&1)" || true
+  if [[ "$got" == *'Skipped 1 file: 1 parse error.'* ]]; then ok "foxguard cannot parse it as gradlew.sh"; else error "foxguard parsed the gradlew fixture: it no longer stands for a file foxguard cannot parse"; fi
+  expect "a gradlew foxguard cannot parse passes at high" 0 "$(check "$F")"
+  has "and is named as not scanned" "foxguard: not scanned: warning: skipping gradlew (parse error)"
+  has "and counted" 'foxguard: 1 file(s) above start with "#!" and were not scanned: foxguard cannot parse them'
+  if grep -qF "foxguard skipped" "$tmp/out"; then error "it was counted as a skipped file: $(grep -F 'foxguard skipped' "$tmp/out" | sed -n 1p)"; else ok "and not as a skipped file"; fi
+  expect "at off: the push goes on" 0 "$(check "$F" SCRIPT_HELPERS_FOXGUARD_BLOCK=off)"
+  has "and it is named as not scanned" "foxguard: not scanned: gradlew (script)"
+  has "and counted" "foxguard did NOT read 1 of 1 changed file(s)"
+  # As a base copy it was not read: it vouches for nothing.
+  publish; commit gradlew "$sh_code"
+  expect "a finding in a script whose base copy foxguard could not parse blocks" 1 "$(check "$F")"
+  has "as unscanned at the base" "critical gradlew:2 bash/taint-command-injection (the base copy could not be scanned (parse error); review the file"
+  expect "and is a warning with the override" 0 "$(check "$F" SCRIPT_HELPERS_FOXGUARD_ALLOW_UNSCANNED_BASE=1)"
+  # A finding beside it still blocks, and the file is still named.
+  setup; publish; cat < "$ROOT_DIR/tests/fixtures/gradlew_for_arg_do" > "$tmp/repo/gradlew"
+  gc -C "$tmp/repo" add gradlew; commit run.sh "$sh_code"
+  expect "a finding in another file of the same push blocks" 1 "$(check "$F")"
+  has "under its name" "BLOCK (foxguard): critical run.sh:2 bash/taint-command-injection (new)"
+  has "and gradlew is named as not scanned" "foxguard: not scanned: warning: skipping gradlew (parse error)"
   setup; publish; commit brk "#!/bin/sh
 if then"
-  expect "a script with no extension that does not parse is refused" 1 "$(check "$F")"
-  has "and named" "foxguard: warning: skipping brk (parse error)"
+  expect "a script with no extension that does not parse passes at high" 0 "$(check "$F")"
+  has "and is named as not scanned" "foxguard: not scanned: warning: skipping brk (parse error)"
   expect "at off: the push goes on" 0 "$(check "$F" SCRIPT_HELPERS_FOXGUARD_BLOCK=off)"
   has "and it is named as not scanned" "foxguard: not scanned: brk (script)"
+  # Only a parse error: one with no extension that is too large or not UTF-8
+  # is a skip that refuses the push.
+  setup; publish
+  { printf '#!/bin/sh\n'; awk 'BEGIN { for (i = 0; i < 120000; i++) print "a" i "=1" }'; } > "$tmp/repo/gradlew"
+  gc -C "$tmp/repo" add gradlew; gc -C "$tmp/repo" commit -q -m big
+  expect "a script with no extension that is too large is refused at high" 1 "$(check "$F")"
+  has "as a skipped file" "foxguard: warning: skipping gradlew ("
+  has "and counted as one" "foxguard skipped 1 changed file(s)"
+  setup; publish; commit gradlew "$(printf '#!/bin/sh\n# caf\351\nx=1')"
+  expect "a script with no extension that is not UTF-8 is refused at high" 1 "$(check "$F")"
+  has "as a skipped file" "foxguard: warning: skipping gradlew (binary or non-UTF-8 content)"
   # With an extension foxguard does not know, a script it cannot read is a
   # template as often as not: named, and the push is not refused for it.
   setup; publish; commit entry.sh.j2 "$j2_code"
   expect "a shell template that does not parse as shell passes at high" 0 "$(check "$F")"
   has "and is named as not scanned" "foxguard: not scanned: warning: skipping entry.sh.j2 (parse error)"
-  has "and counted" 'foxguard: 1 file(s) above start with "#!" and were not scanned: they do not parse'
+  has "and counted" 'foxguard: 1 file(s) above start with "#!" and were not scanned: foxguard cannot parse them'
   expect "at off: the push goes on" 0 "$(check "$F" SCRIPT_HELPERS_FOXGUARD_BLOCK=off)"
   has "and it is named as not scanned" "foxguard: not scanned: entry.sh.j2 (script)"
   # A "#!" line whose interpreter cannot be told is named, never passed.
