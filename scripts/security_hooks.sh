@@ -1082,9 +1082,9 @@ sec_foxguard_scan_copy() {
 # a file is scanned as a copy with the extension in lower case. A script it
 # does not read for its name (bin/deploy, tool.cgi) runs by its first line:
 # it is scanned as a copy named with the extension of that language
-# (sec_foxguard_script_ext). One with an extension foxguard does not know
-# that does not parse (a template: entry.sh.j2) is listed in <out>.script
-# instead, for the caller to name. Return 0
+# (sec_foxguard_script_ext). One that does not parse (a template:
+# entry.sh.j2; Gradle's gradlew) is listed in <out>.script instead, for the
+# caller to name. Return 0
 # scanned; 1 failed. Files it skipped for any reason but an unsupported
 # extension (parse error, too large, still noise) are listed in <out>.skipped,
 # each under its real path: the list says which base copies were never read.
@@ -1172,20 +1172,17 @@ sec_foxguard_scan() {
           sec_foxguard_scan_copy "$1" "$cfg" "$3/$f" "$4" "$k" "$mr" "$k.$lx" "$f" "${6:-}" "$2" "${@:7}" || return 1
           rc="$SEC_FOXGUARD_RC"
         fi
-        # With an extension foxguard does not know, a script that does not
-        # parse is a template as often as not (entry.sh.j2, run.erb): not a
-        # file to fix, so not a skip that refuses the push, but named. Only
-        # here (a file foxguard does not read for its name, told by its
-        # first line) and only a parse error: one that is too large or not
-        # UTF-8 is a skip like any other, as is one with no extension
-        # (bin/deploy).
-        if [[ "${x#.}" == *.* ]]; then
-          s="$(LC_ALL=C awk '/^warning: skipping .* \(parse error\)$/' "$4.one")" || return 1
-          if [[ -n "$s" ]]; then
-            printf '%s\n' "$s" >> "$4.script" || return 1
-            s="$(LC_ALL=C awk '!/^warning: skipping .* \(parse error\)$/' "$4.one")" || return 1
-            if [[ -n "$s" ]]; then printf '%s\n' "$s" > "$4.one" || return 1; else : > "$4.one" || return 1; fi
-          fi
+        # A script told by its first line that does not parse is a template
+        # as often as not (entry.sh.j2, run.erb), or shell foxguard cannot
+        # parse (Gradle's gradlew: "for arg do"): not a file to fix, so not
+        # a skip that refuses the push, but named. Only here (a file
+        # foxguard does not read for its name) and only a parse error: one
+        # that is too large or not UTF-8 is a skip like any other.
+        s="$(LC_ALL=C awk '/^warning: skipping .* \(parse error\)$/' "$4.one")" || return 1
+        if [[ -n "$s" ]]; then
+          printf '%s\n' "$s" >> "$4.script" || return 1
+          s="$(LC_ALL=C awk '!/^warning: skipping .* \(parse error\)$/' "$4.one")" || return 1
+          if [[ -n "$s" ]]; then printf '%s\n' "$s" > "$4.one" || return 1; else : > "$4.one" || return 1; fi
         fi
       fi
     fi
@@ -1464,7 +1461,7 @@ sec_foxguard_block() (
     fi
     if [[ -s "$d/tip.json.script" ]]; then
       sec_foxguard_show '[pre-push] foxguard: not scanned: ' < "$d/tip.json.script"
-      echo "[pre-push] foxguard: $(wc -l < "$d/tip.json.script" | tr -d ' ') file(s) above start with \"#!\" and were not scanned: they do not parse as that language (a template, perhaps), or name no interpreter this gate can tell." >&2
+      echo "[pre-push] foxguard: $(wc -l < "$d/tip.json.script" | tr -d ' ') file(s) above start with \"#!\" and were not scanned: foxguard cannot parse them as that language (a template, perhaps), or they name no interpreter this gate can tell." >&2
     fi
     if [[ -s "$d/tip.json.skipped" ]]; then
       sec_foxguard_show '[pre-push] foxguard: ' < "$d/tip.json.skipped"
