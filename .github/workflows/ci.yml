@@ -56,8 +56,8 @@ jobs:
           # The merge commit and its first parent (the base), for the diff.
           fetch-depth: 2
 
-      # A pull request that touches only docs/**, site/** or *.md (not
-      # CHANGELOG.md) skips the shell steps. This job is a required check, so
+      # A docs-only pull request (scripts/ci_docs_only.sh decides) skips the
+      # shell steps. This job is a required check, so
       # it always runs and reports; it classifies on its own rather than
       # needing the changes job, which could fail and skip it.
       - name: Docs-only change?
