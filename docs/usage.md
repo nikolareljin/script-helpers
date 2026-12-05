@@ -431,7 +431,7 @@ writes `start stop restart status logs`, each `exec`ing `./dev <verb>`.
 
 `./dev scan` (bash and PowerShell) runs only the secret and dependency scan,
 `preflight.sh --security-only`. gitleaks (and foxguard) scan the repository once.
-The dependency audits run in each Python and Node project preflight knows, from
+The dependency audits run in each Python, Django and Node project preflight knows, from
 `.preflight` or detection, in that project's directory, each with its own
 summary line (`python (backend/) dependency audit`): pip-audit reads a
 requirements file, or else the `pyproject.toml` (`pip-audit .`); safety needs a
@@ -1188,20 +1188,45 @@ in `.preflight` select it explicitly. `make` has no container runner, so
 bash scripts/preflight.sh --list   # prints: make<TAB>.
 ```
 
+### The `django` preflight stack
+
+A directory with `manage.py` is a `django` stack (and not also a `python`
+stack). `preflight` runs `scripts/local_test_django.sh`, which runs
+`ci_django.sh`: dependency install, `manage.py migrate`,
+`makemigrations --check`, `manage.py test`, against a sqlite file. It runs on
+the host when the project or the repository root has `venv/` or `.venv/`, or when `python` on `PATH`
+accepts pip installs. Otherwise (no `python`, or a PEP 668 "externally managed"
+interpreter) and with `--docker`, it runs in the python image from
+`lib/ci_defaults.sh`; without docker the step is a `SKIP`. `--quick` on the host
+skips the install. `ps/scripts/preflight.ps1` detects and runs it the same way
+(`-Stack django`).
+
+```bash
+bash scripts/preflight.sh --list   # prints: django<TAB>backend
+```
+
+### The `node` preflight steps
+
+`local_test_node.sh` runs the install, then each of the `lint`, `test` and
+`build` scripts that `package.json` declares. `--quick` (the pre-push run) skips
+the install and the build. With no `test` script, lint and build still run, and
+a failure there fails the step; the step is then a `SKIP` that names what passed.
+
 ### When a check cannot run
 
-The Go, Node and Python runners exit 3 when they find nothing they can check,
+The Go, Node, Python and Django runners exit 3 when they find nothing they can check,
 and give one reason; `preflight` (bash and PowerShell) reports it as `SKIP` with that reason,
 separately from passes, and the run still succeeds:
 
 | Runner | Exit 3 when |
 |---|---|
 | `local_test_go.sh` | no module has Go packages (a module without them is skipped, the others are tested) |
-| `local_test_node.sh` | `package.json` has no `test` script, or npm's placeholder that only fails |
+| `local_test_node.sh` | `package.json` has no `test` script, or npm's placeholder that only fails (after lint and build, when declared) |
+| `local_test_django.sh` | the python image is needed (no venv, PEP 668 or no `python`) and docker is not installed |
 | `local_test_python.sh` | pytest, or a ruff the project configures, is not installed (the reason names the install command), or pytest collects no tests |
 
 ```text
-SKIP  node (frontend/) lint + test - package.json declares no test script; nothing to test
+SKIP  node (frontend/) lint + test + build - package.json declares no test script; lint and build passed
 ```
 
 Code that does not compile, and tests that fail, still fail. Exit 3 counts as
