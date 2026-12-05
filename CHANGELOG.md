@@ -8,6 +8,10 @@
 
 - **CI skips the shell steps and the Windows and PowerShell jobs on a docs-only pull request.** A change touching only `docs/**`, `site/**` or `*.md` (not `CHANGELOG.md` or the generated `docs/commands.md`, nor `*.md` under `tests/` or `templates/`) is classified by `scripts/ci_docs_only.sh`; jobs skip by a job-level `if:`, so the required `lint-and-examples` check still runs and reports. Push to `main` runs everything. Tests: `tests/ci_docs_only_test.sh` (fail without the change). Closes https://github.com/nikolareljin/script-helpers/issues/227
 
+### Fixed
+
+- **`setup-hooks.sh` keeps a POSIX-style previous `core.hooksPath` on Windows.** Git Bash rewrote `/opt/employer-hooks` to `C:/Program Files/Git/opt/employer-hooks` when the script saved it, so `--uninstall` and `--global --uninstall` restored the wrong path. The `git config` calls that save or restore a hooks path now run with `MSYS_NO_PATHCONV=1` and `MSYS2_ARG_CONV_EXCL='*'`. Tests: `tests/setup_hooks_chain_test.sh` case 7a, run on `windows-hooks-chain` (fail without the change). Closes https://github.com/nikolareljin/script-helpers/issues/177
+
 ## 2026-12-03 — v0.67.6
 
 ### Fixed

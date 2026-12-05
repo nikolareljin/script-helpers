@@ -214,6 +214,10 @@ unix_path() {
 native_path() {
   if [[ "$ON_WINDOWS" == true ]] && command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi
 }
+# git_config_raw <args>: git config with Git Bash path conversion off. A saved
+# hooks path goes back to git as git stored it; without this, /opt/hooks is
+# rewritten to C:/Program Files/Git/opt/hooks on Windows.
+git_config_raw() { MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' git config "$@"; }
 
 if [[ "$ON_WINDOWS" == true && -n "${LOCALAPPDATA:-}" ]]; then
   data_base="$(unix_path "$LOCALAPPDATA")"
@@ -880,7 +884,7 @@ uninstall_global() {
       git config --global --unset core.hooksPath
       echo "[setup-hooks] global core.hooksPath unset (as before --global)"
     else
-      git config --global core.hooksPath "$prev"
+      git_config_raw --global core.hooksPath "$prev"
       echo "[setup-hooks] global core.hooksPath restored to $prev"
     fi
   fi
@@ -1261,7 +1265,7 @@ if [[ "$REPAIR" == true ]]; then
       cur_local="$repo_hooks"
     else
       old_prev="$(git config --local --get script-helpers.previous-hooksPath 2>/dev/null || true)"
-      [[ -n "$old_prev" ]] && git config --local script-helpers.previous-hooksPath-history "$old_prev"
+      [[ -n "$old_prev" ]] && git_config_raw --local script-helpers.previous-hooksPath-history "$old_prev"
       # The value we set is gone: forget it, so the new one is read as foreign below.
       unset_local script-helpers.set-hooksPath
     fi
@@ -1488,7 +1492,7 @@ if [[ "$UNINSTALL" == true ]]; then
   if [[ "$cur_local" == "$repo_hooks" ]]; then
     prev="$(git config --local --get script-helpers.previous-hooksPath 2>/dev/null || true)"
     if [[ -n "$prev" ]]; then
-      git config --local core.hooksPath "$prev"
+      git_config_raw --local core.hooksPath "$prev"
       echo "[setup-hooks] core.hooksPath restored to $prev"
     else
       unset_local core.hooksPath
@@ -1586,7 +1590,7 @@ fi
 install_hook_copy "$repo_hooks_dir" --local || exit 1
 if [[ "$cur_local" != "$repo_hooks" ]]; then
   if [[ -n "$cur_local" ]] && ! set_by_us "$cur_local"; then
-    git config --local script-helpers.previous-hooksPath "$cur_local"
+    git_config_raw --local script-helpers.previous-hooksPath "$cur_local"
   else
     unset_local script-helpers.previous-hooksPath
   fi
