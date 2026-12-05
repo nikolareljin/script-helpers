@@ -66,7 +66,12 @@ n="$(grep -c -- '-o' "$tmp/curl.log" || true)"
 [[ "$n" -eq 2 ]] || error "want 2 downloads (mismatch + first good), got $n"
 
 rc=0; out="$(want_sha="$good_sha"; run_args=(--install); run)" || rc=$?
-[[ "$rc" -eq 0 && -x "$out" ]] || error "--install: rc=$rc path=$out"
+[[ "$rc" -eq 0 && -f "$out" ]] || error "--install: rc=$rc path=$out"
+
+# A cached archive changed after the download is refused.
+printf 'x' >> "$out"
+rc=0; out2="$(want_sha="$good_sha"; run_args=("$tmp/ok.yml"); run 2>&1)" || rc=$?
+[[ "$rc" -eq 3 && "$out2" == *"cached"*"does not match"* ]] || error "tampered cache: rc=$rc out=$out2"
 rc=0; want_sha="$good_sha"; run_args=(--bogus); run >/dev/null 2>&1 || rc=$?
 [[ "$rc" -eq 2 ]] || error "unknown option: want 2, got $rc"
 

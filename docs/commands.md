@@ -2845,7 +2845,7 @@ Lint GitHub Actions workflows with the pinned actionlint, downloaded and SHA-256
 
 ```text
 Usage: scripts/lint_actionlint.sh [--install] [-h] [workflow ...]
-  --install     Download and check the pinned actionlint, print its path, and exit.
+  --install     Download and check the pinned archive, print its path, and exit.
   workflow ...  Files to lint (default: actionlint finds .github/workflows).
   -h, --help    Show this help message.
 ```

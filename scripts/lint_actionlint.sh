@@ -3,7 +3,7 @@
 # DESCRIPTION: Lint GitHub Actions workflows with the pinned actionlint, downloaded and SHA-256 checked.
 # USAGE: scripts/lint_actionlint.sh [--install] [-h] [workflow ...]
 # PARAMETERS:
-#   --install     Download and check the pinned actionlint, print its path, and exit.
+#   --install     Download and check the pinned archive, print its path, and exit.
 #   workflow ...  Files to lint (default: actionlint finds .github/workflows).
 #   -h, --help    Show this help message.
 # EXIT_CODES:
@@ -16,7 +16,7 @@
 #   scripts/lint_actionlint.sh
 # ----------------------------------------------------
 #
-# The version and checksums live in lib/ci_defaults.sh. The binary is cached
+# The version and checksums live in lib/ci_defaults.sh. The archive is cached
 # under ${XDG_CACHE_HOME:-$HOME/.cache}/script-helpers/actionlint/<version>/.
 # ShellCheck on PATH is used for run: scripts, as actionlint does by default.
 set -euo pipefail
@@ -55,33 +55,37 @@ sha256_of() {
   else openssl dgst -sha256 "$1" | awk '{print $NF}'; fi
 }
 
+# The archive is cached and checked against the pin on every run, so a cache
+# that was changed after the download is refused too.
+name="actionlint_${version}_${plat}.tar.gz"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/script-helpers/actionlint/$version"
-bin="$cache/actionlint"
-if [[ ! -x "$bin" ]]; then
+archive="$cache/$name"
+tmp="$(mktemp -d)"
+trap_stack_push "$tmp"
+if [[ ! -f "$archive" ]]; then
   mkdir -p "$cache"
-  tmp="$(mktemp -d)"
-  trap_stack_push "$tmp"
-  name="actionlint_${version}_${plat}.tar.gz"
   url="https://github.com/rhysd/actionlint/releases/download/v${version}/${name}"
-  if ! fetch_to_file actionlint "$url" "$tmp/$name"; then
-    exit 3
-  fi
+  fetch_to_file actionlint "$url" "$tmp/$name" || exit 3
   got="$(sha256_of "$tmp/$name")"
   if [[ "$got" != "$sha" ]]; then
     echo "lint_actionlint: $name SHA-256 $got does not match the pinned $sha; refused" >&2
     exit 3
   fi
-  tar -xzf "$tmp/$name" -C "$tmp" actionlint
-  chmod 755 "$tmp/actionlint"
-  mv -f "$tmp/actionlint" "$bin"
-  trap_stack_pop
+  mv -f "$tmp/$name" "$archive"
+fi
+got="$(sha256_of "$archive")"
+if [[ "$got" != "$sha" ]]; then
+  echo "lint_actionlint: cached $archive SHA-256 $got does not match the pinned $sha; refused (delete it to download again)" >&2
+  exit 3
 fi
 
 if [[ "$install_only" == true ]]; then
-  echo "$bin"
+  echo "$archive"
   exit 0
 fi
 
+tar -xzf "$archive" -C "$tmp" actionlint || exit 3
+bin="$tmp/actionlint"
 rc=0
 "$bin" "${files[@]+"${files[@]}"}" || rc=$?
 [[ "$rc" -eq 0 ]] && exit 0
