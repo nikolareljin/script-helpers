@@ -24,12 +24,13 @@ function run_setup {
 
 run_setup --print-bash
 $path = if ($script:out.Count -ge 1) { $script:out[0] } else { '' }
-if ($script:rc -eq 0 -and $script:out.Count -eq 1 -and (Test-Path -LiteralPath $path -PathType Leaf)) {
+$firstOk = ($script:rc -eq 0 -and $script:out.Count -eq 1 -and $path -and (Test-Path -LiteralPath $path -PathType Leaf))
+if ($firstOk) {
     note "PASS: --print-bash prints one existing path and exits 0 ($path)"
 } else {
     fail "--print-bash: rc=$($script:rc) out=[$($script:out -join ' | ')]"
 }
-if ($script:rc -eq 0) {
+if ($firstOk) {
     $ErrorActionPreference = 'Continue'
     $echo = (& $path -c 'echo print-bash-ok' 2>&1 | Out-String).Trim()
     $ErrorActionPreference = 'Stop'
@@ -52,9 +53,12 @@ if ($onWindows) {
     try {
         # CLAUDE_CODE_GIT_BASH_PATH comes first: Git for Windows has a second
         # bash.exe in usr\bin, which the other lookups never pick.
-        $gitRoot = Split-Path -Parent (Split-Path -Parent $path)
-        $usrBash = Join-Path $gitRoot 'usr\bin\bash.exe'
-        if (Test-Path -LiteralPath $usrBash -PathType Leaf) {
+        # Only with a real path from the first case: Split-Path throws on error text.
+        $usrBash = ''
+        if ($firstOk) {
+            $usrBash = Join-Path (Split-Path -Parent (Split-Path -Parent $path)) 'usr\bin\bash.exe'
+        }
+        if ($usrBash -and (Test-Path -LiteralPath $usrBash -PathType Leaf)) {
             $env:CLAUDE_CODE_GIT_BASH_PATH = $usrBash
             run_setup --print-bash
             if ($script:rc -eq 0 -and $script:out.Count -eq 1 -and $script:out[0] -eq (Resolve-Path -LiteralPath $usrBash).Path) {
