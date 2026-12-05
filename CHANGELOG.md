@@ -12,6 +12,7 @@
 
 ### Fixed
 
+- **`./dev` overrides of shared verbs see the words after the verb.** `parse_dev_options` takes `backend`, `frontend`, `web` ... as `DEV_TARGET`, a second one replacing the first, so `./dev start backend frontend` reached `project_start` and compose as `DEV_TARGET=frontend` with nothing else. The template now keeps the words as typed in `DEV_VERB_ARGS` (`$DEV_VERB_ARGS` in `cli.ps1`), and with `SVC_BACKEND=compose`, `start`, `stop`, `restart` and `logs` pass them to compose as service names. `svc_start`, `svc_stop`, `svc_restart` and `svc_logs` take compose service names; a named `svc_stop` runs `compose stop`, never `down`. Tests: `tests/dev_service_verbs_test.sh`, `tests/service_test.sh` (fail without the change). Closes https://github.com/nikolareljin/script-helpers/issues/160
 - **`setup-hooks.sh` keeps a POSIX-style previous `core.hooksPath` on Windows.** Git Bash rewrote `/opt/employer-hooks` to `C:/Program Files/Git/opt/employer-hooks` when the script saved it, so `--uninstall` and `--global --uninstall` restored the wrong path. The `git config` calls that save or restore a hooks path now set `MSYS2_ARG_CONV_EXCL` to the value, so Git Bash leaves that one argument alone. Tests: `tests/setup_hooks_chain_test.sh` case 7a, run on `windows-hooks-chain` (fail without the change). Closes https://github.com/nikolareljin/script-helpers/issues/177
 
 ## 2026-12-03 — v0.67.6
