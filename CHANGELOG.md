@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Added
+
+- **CI lints workflows with actionlint.** `scripts/lint_actionlint.sh` (`make lint-actionlint`) downloads actionlint 1.7.12, refuses an archive whose SHA-256 does not match `lib/ci_defaults.sh`, and runs it on `.github/workflows`; `lint-and-examples` runs it. Exit 1 on a finding, 3 when the binary cannot be had or fails. Tests: `tests/lint_actionlint_test.sh` (fail without the change). Closes https://github.com/nikolareljin/script-helpers/issues/226
+
 ### Changed
 
 - **CI skips the shell steps and the Windows and PowerShell jobs on a docs-only pull request.** A change touching only `docs/**`, `site/**` or `*.md` (not `CHANGELOG.md` or the generated `docs/commands.md`, nor `*.md` under `tests/` or `templates/`) is classified by `scripts/ci_docs_only.sh`; jobs skip by a job-level `if:`, so the required `lint-and-examples` check still runs and reports. Push to `main` runs everything. Tests: `tests/ci_docs_only_test.sh` (fail without the change). Closes https://github.com/nikolareljin/script-helpers/issues/227

@@ -105,6 +105,11 @@ jobs:
           set -euo pipefail
           make lint-workflows
 
+      # Pinned and SHA-256 checked (lib/ci_defaults.sh); ShellCheck from
+      # "Install tools" checks the run: scripts.
+      - name: Lint workflows (actionlint)
+        run: bash scripts/lint_actionlint.sh
+
       - name: Run non-interactive examples
         if: steps.docs.outputs.docs_only != 'true'
         run: |

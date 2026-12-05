@@ -43,6 +43,10 @@ make lint-shell                            # scripts/lint_shell.sh, fails on a w
 SHELLCHECK_SEVERITY=info make lint-shell      # stricter local run
 ```
 
+actionlint checks `.github/workflows` in CI: `make lint-actionlint` runs
+`scripts/lint_actionlint.sh`, which downloads the version pinned in
+`lib/ci_defaults.sh` and refuses an archive whose SHA-256 does not match.
+
 Windows / PowerShell support
 -----------------------------
 

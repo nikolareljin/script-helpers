@@ -16,6 +16,7 @@
 #      Gitleaks: https://github.com/gitleaks/gitleaks/releases
 #      Wrangler: https://www.npmjs.com/package/wrangler?activeTab=versions
 #      foxguard: https://github.com/0sec-labs/foxguard/releases (and its checksums.txt)
+#      actionlint: https://github.com/rhysd/actionlint/releases (and its checksums.txt)
 #
 # 2. Update the version variables below.
 # 3. Commit with: git commit -m "chore: bump ci default versions"
@@ -83,6 +84,16 @@ CI_DEFAULT_FOXGUARD_SHA256_LINUX_AARCH64="${CI_DEFAULT_FOXGUARD_SHA256_LINUX_AAR
 CI_DEFAULT_FOXGUARD_SHA256_MACOS_X86_64="${CI_DEFAULT_FOXGUARD_SHA256_MACOS_X86_64:-9ca2576794fdf9bcdece6c034e4bc8f83d84eef6a66f53ed0ef1d108a9bf4104}"
 CI_DEFAULT_FOXGUARD_SHA256_MACOS_AARCH64="${CI_DEFAULT_FOXGUARD_SHA256_MACOS_AARCH64:-d81086ad96f46e07c863f33b64be1c5e14013d92f8e3344c6f17a23d8f34772f}"
 CI_DEFAULT_FOXGUARD_SHA256_WINDOWS_X86_64="${CI_DEFAULT_FOXGUARD_SHA256_WINDOWS_X86_64:-83b1512b6e22463055cf45d16620578ac41f02a090f912069d9d4223ae517949}"
+
+# -- actionlint (workflow lint in scripts/lint_actionlint.sh) --
+# A release archive, checked against these SHA-256 values from the release's
+# actionlint_<version>_checksums.txt. One that does not match is refused and
+# nothing is unpacked. Bump the version and every checksum together.
+CI_DEFAULT_ACTIONLINT_VERSION="${CI_DEFAULT_ACTIONLINT_VERSION:-1.7.12}"
+CI_DEFAULT_ACTIONLINT_SHA256_LINUX_AMD64="${CI_DEFAULT_ACTIONLINT_SHA256_LINUX_AMD64:-8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8}"
+CI_DEFAULT_ACTIONLINT_SHA256_LINUX_ARM64="${CI_DEFAULT_ACTIONLINT_SHA256_LINUX_ARM64:-325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6}"
+CI_DEFAULT_ACTIONLINT_SHA256_DARWIN_AMD64="${CI_DEFAULT_ACTIONLINT_SHA256_DARWIN_AMD64:-5b44c3bc2255115c9b69e30efc0fecdf498fdb63c5d58e17084fd5f16324c644}"
+CI_DEFAULT_ACTIONLINT_SHA256_DARWIN_ARM64="${CI_DEFAULT_ACTIONLINT_SHA256_DARWIN_ARM64:-aba9ced2dee8d27fecca3dc7feb1a7f9a52caefa1eb46f3271ea66b6e0e6953f}"
 
 # -- Ollama (lib/ollama_install.sh) --
 # The release archive ollama_install downloads, and the SHA-256 of each, copied
