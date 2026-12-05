@@ -1264,6 +1264,31 @@ Example:
   scripts/ci_django.sh --db-image postgres:16
 ```
 
+### `scripts/ci_docs_only.sh`
+
+Print true when every changed path is documentation, so CI can skip the shell and Windows jobs.
+
+```text
+Usage: scripts/ci_docs_only.sh [--base <rev> --head <rev>] [-h]
+  --base <rev>  Compare this revision ...
+  --head <rev>  ... with this one (git diff --name-only base head).
+                Without both, the changed paths are read from stdin, one per line.
+  -h, --help    Show this help message.
+```
+
+Exit codes:
+
+```text
+0  Printed true or false (also -h/--help).
+2  Unknown argument, or only one of --base and --head.
+```
+
+Example:
+
+```text
+  scripts/ci_docs_only.sh --base HEAD^1 --head HEAD
+```
+
 ### `scripts/ci_flutter.sh`
 
 Run Flutter CI steps (analyze, test, build) with configurable commands.
