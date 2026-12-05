@@ -3,14 +3,17 @@
 ### Added
 
 - **CI lints workflows with actionlint.** `scripts/lint_actionlint.sh` (`make lint-actionlint`) downloads actionlint 1.7.12, refuses an archive whose SHA-256 does not match `lib/ci_defaults.sh`, and runs it on `.github/workflows`; `lint-and-examples` runs it. Exit 1 on a finding, 3 when the binary cannot be had or fails. Tests: `tests/lint_actionlint_test.sh` (fail without the change). Closes https://github.com/nikolareljin/script-helpers/issues/226
+- **`setup-hooks.ps1 --print-bash`.** Prints the bash path `Find-GitBash` picks and exits 0, or exits 2 with the usual message when Git Bash is missing; with any other argument it exits 2. A tool that runs `setup-hooks.sh` itself uses this lookup instead of a copy. Tests: `ps/tests/setup_hooks_print_bash_test.ps1`, run under Windows PowerShell and pwsh on `windows-security-hooks` and on the `powershell` job (fail without the change). Closes https://github.com/nikolareljin/script-helpers/issues/176
 
 ### Changed
 
+- **CI runs the PowerShell behaviour tests from a file.** Fed to `pwsh -Command -` on stdin, the step ignored `exit $failed` and passed with a failing `ps/tests/*_test.ps1`. With this change and the new test alone the `powershell` job fails, as it should.
 - **CI skips the shell steps and the Windows and PowerShell jobs on a docs-only pull request.** A change touching only `docs/**`, `site/**` or `*.md` (not `CHANGELOG.md` or the generated `docs/commands.md`, nor `*.md` under `tests/` or `templates/`) is classified by `scripts/ci_docs_only.sh`; jobs skip by a job-level `if:`, so the required `lint-and-examples` check still runs and reports. Push to `main` runs everything. Tests: `tests/ci_docs_only_test.sh` (fail without the change). Closes https://github.com/nikolareljin/script-helpers/issues/227
 
 ### Fixed
 
 - **`make test-bash32` passes on `main` again.** `scripts/lint_actionlint.sh` checked the archive with `shasum` or else `openssl`, so a host with only `sha256sum` (Alpine, the bash 3.2 image) failed with exit 127; it now uses `foxguard_sha256` (shasum, sha256sum, openssl) and exits 3 when none exists. `tests/lint_actionlint_test.sh` computed its fixture checksum with bare `shasum`; it uses the same helper and covers a sha256sum-only `PATH` (fails without the fix). The `publish_homebrew_test.sh` failure reported in the issue was fixed by https://github.com/nikolareljin/script-helpers/pull/242 (it runs from its temp directory). Closes https://github.com/nikolareljin/script-helpers/issues/156
+- **`setup-hooks.sh` keeps a POSIX-style previous `core.hooksPath` on Windows.** Git Bash rewrote `/opt/employer-hooks` to `C:/Program Files/Git/opt/employer-hooks` when the script saved it, so `--uninstall` and `--global --uninstall` restored the wrong path. The `git config` calls that save or restore a hooks path now set `MSYS2_ARG_CONV_EXCL` to the value, so Git Bash leaves that one argument alone. Tests: `tests/setup_hooks_chain_test.sh` case 7a, run on `windows-hooks-chain` (fail without the change). Closes https://github.com/nikolareljin/script-helpers/issues/177
 
 ## 2026-12-03 — v0.67.6
 

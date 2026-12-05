@@ -81,7 +81,7 @@ bash scripts/script-helpers/scripts/setup-hooks.sh
 | `setup-hooks.sh --status` | what is installed here, the foxguard block level, and the prerequisites (gitleaks, foxguard, owners, the name list, SSH keepalive, lint tools) |
 | `setup-hooks.sh --status --porcelain` | the same as one machine-readable line |
 | `setup-hooks.sh --repair` | chain again after another tool replaced `core.hooksPath` (husky does on `npm install`) |
-| `setup-hooks.sh --uninstall` | undo; the previous `core.hooksPath` comes back |
+| `setup-hooks.sh --uninstall` | undo; the previous `core.hooksPath` comes back as it was stored (a `/opt/...` value stays `/opt/...` under Git Bash on Windows) |
 | `setup-hooks.sh --claude`, `--agent <list>` | the same checks for AI agents' shell commands (Claude Code, Codex, Gemini, Copilot CLI, Cursor) |
 | `setup-hooks.sh --doctor` | the prerequisites, then probes through the installed agent hook |
 
