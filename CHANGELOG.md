@@ -3,10 +3,12 @@
 ### Added
 
 - **CI lints workflows with actionlint.** `scripts/lint_actionlint.sh` (`make lint-actionlint`) downloads actionlint 1.7.12, refuses an archive whose SHA-256 does not match `lib/ci_defaults.sh`, and runs it on `.github/workflows`; `lint-and-examples` runs it. Exit 1 on a finding, 3 when the binary cannot be had or fails. Tests: `tests/lint_actionlint_test.sh` (fail without the change). Closes https://github.com/nikolareljin/script-helpers/issues/226
+- **preflight has a `django` stack.** A directory with `manage.py` is checked by the new `scripts/local_test_django.sh`, which runs `ci_django.sh` (install, `migrate`, `makemigrations --check`, `manage.py test`) on the host with a project venv or a pip-installable `python`, else in the python image from `lib/ci_defaults.sh` (PEP 668); without docker it is a `SKIP`. The directory is no longer also a `python` stack. Same in `preflight.ps1` (`-Stack django`). Tests: `tests/preflight_django_node_test.sh` (fail without the change). Closes https://github.com/nikolareljin/script-helpers/issues/159
 
 ### Changed
 
 - **CI skips the shell steps and the Windows and PowerShell jobs on a docs-only pull request.** A change touching only `docs/**`, `site/**` or `*.md` (not `CHANGELOG.md` or the generated `docs/commands.md`, nor `*.md` under `tests/` or `templates/`) is classified by `scripts/ci_docs_only.sh`; jobs skip by a job-level `if:`, so the required `lint-and-examples` check still runs and reports. Push to `main` runs everything. Tests: `tests/ci_docs_only_test.sh` (fail without the change). Closes https://github.com/nikolareljin/script-helpers/issues/227
+- **`local_test_node.sh` runs the `lint` and `build` scripts.** Each runs when `package.json` declares it; `--quick` skips the build. Without a `test` script, install, lint and build still run and a failure fails the step; the SKIP reason names what passed. preflight's node step is `lint + test + build` (`lint + test` with `--quick`). Tests: `tests/preflight_django_node_test.sh`. https://github.com/nikolareljin/script-helpers/issues/159
 
 ## 2026-12-03 — v0.67.6
 
