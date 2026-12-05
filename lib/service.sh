@@ -441,7 +441,8 @@ _svc_parse_names() {
 }
 
 # Usage: svc_start [--build] [service ...]; start the services, wait for health, print URLs.
-# Service names are compose only: compose up -d starts just those.
+# Service names are compose only: compose up -d starts just those, and the
+# SVC_HEALTH_URL wait is skipped (it is the whole stack's).
 # Returns: 0 started and ready; 1 failure (docker, curl, start or readiness); 2 bad argument or configuration.
 # Output: stdout the SVC_URLS lines; stderr log lines.
 svc_start() {
@@ -476,7 +477,13 @@ _svc_compose_start() {
   else
     _svc_compose up -d "$@" || return 1
   fi
-  svc_wait_ready || return 1
+  # SVC_HEALTH_URL is the whole stack's: waiting on it after starting only
+  # `worker` would time out whenever the service behind it is down.
+  if [[ $# -gt 0 ]]; then
+    [[ -n "${SVC_HEALTH_URL:-}" ]] && log_info "service: started $*; SVC_HEALTH_URL is checked on a full start only"
+  else
+    svc_wait_ready || return 1
+  fi
   _svc_print_urls
 }
 

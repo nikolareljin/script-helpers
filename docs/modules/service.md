@@ -48,7 +48,7 @@ Functions
   - Purpose: start the services, wait for `SVC_HEALTH_URL`, print `SVC_URLS`.
   - compose: `check_docker`, then `compose up -d [--build] [service ...]` from `SVC_ROOT`. Ports are checked only when the stack is down (`compose ps -q` is empty).
   - proc: each process not already running is detached into its own session and process group, stdout and stderr appended to `.run/<name>.log`. One already running is reported and left alone; all running exits 0. Ports are checked only when none of the processes is running. Without a health URL, a process that exits within a second fails the start with its log tail.
-  - Service names are compose only; one with `SVC_BACKEND=proc` is a usage error (2).
+  - Service names are compose only; one with `SVC_BACKEND=proc` is a usage error (2). A start that names services skips the `SVC_HEALTH_URL` wait, which is the whole stack's.
   - Returns: 0 started or already running; 1 port taken (the message names the owner and the setting to change), docker unavailable, `curl` missing with `SVC_HEALTH_URL` set (checked before anything starts), not ready; 2 usage.
 
 - svc_stop [service ...]

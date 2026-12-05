@@ -344,6 +344,12 @@ svc_start --build backend frontend >"$out" 2>&1; check "compose start with servi
 check "compose start passes the service names" "docker compose -f compose.yml -f compose dev.yml -p demo ps -q
 docker compose -f compose.yml -f compose dev.yml -p demo up -d --build backend frontend" "$(calls)"
 : >"$DOCKER_CALLS"
+SVC_HEALTH_URL="http://127.0.0.1:1/health"; SVC_READY_TIMEOUT=1
+svc_start worker >"$out" 2>&1; check "compose start of one service does not wait on the stack's health URL" 0 $?
+said "saying the health URL was not checked" "$out" "checked on a full start only"
+svc_start >"$out" 2>&1; check "a full compose start still waits on it (1)" 1 $?
+SVC_HEALTH_URL=""; unset SVC_READY_TIMEOUT
+: >"$DOCKER_CALLS"
 svc_stop backend frontend >"$out" 2>&1; check "compose stop with service names exits 0" 0 $?
 check "compose stop of named services is stop, not down" "docker compose -f compose.yml -f compose dev.yml -p demo stop --timeout 7 backend frontend" "$(calls)"
 : >"$DOCKER_CALLS"
