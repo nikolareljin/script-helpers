@@ -12,7 +12,7 @@
 #   0  Every check that ran passed.
 #   1  A check failed, or bad arguments.
 #   3  package.json declares no test script (lint and build still run first when
-#      declared, and a failure there is exit 1), or --quick found no node_modules.
+#      declared, and a failure there is exit 1), or --quick found dependencies declared and no node_modules.
 #      preflight reports it as SKIP.
 #   N  The failing tool's own exit code, passed through (set -e).
 # EXAMPLE:
@@ -113,9 +113,15 @@ if [[ -z "$WORKSPACE" ]]; then
   fi
 fi
 
-# --quick (what pre-push runs) installs nothing. Without node_modules, lint and
-# tests would fail on a missing tool and refuse a push that checked nothing.
-if [[ "$QUICK" == "true" && ! -d node_modules ]]; then
+# --quick (what pre-push runs) installs nothing. With dependencies declared and
+# no node_modules, lint and tests would fail on a missing tool and refuse a push
+# that checked nothing. A package.json with no dependencies needs no
+# node_modules; one that does not parse goes on to npm, which reports it.
+quick_deps_missing() {
+  [[ "$QUICK" == "true" && ! -d node_modules ]] || return 1
+  [[ "$(node -p "var p=require('./package.json'); Object.keys(Object.assign({},p.dependencies,p.devDependencies)).length>0" 2>/dev/null)" == true ]]
+}
+if quick_deps_missing; then
   skip_exit "--quick runs against installed dependencies and there is no node_modules; run npm ci, or preflight without --quick"
 fi
 

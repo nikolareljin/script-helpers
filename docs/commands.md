@@ -2051,7 +2051,7 @@ Exit codes:
 0  Every check that ran passed.
 1  A check failed, or bad arguments.
 3  package.json declares no test script (lint and build still run first when
-declared, and a failure there is exit 1), or --quick found no node_modules.
+declared, and a failure there is exit 1), or --quick found dependencies declared and no node_modules.
 preflight reports it as SKIP.
 N  The failing tool's own exit code, passed through (set -e).
 ```

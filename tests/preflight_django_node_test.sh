@@ -167,7 +167,7 @@ if command -v npm >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   n="$tmp/node"; mkdir -p "$n"; git init -q "$n"
   mark() { printf "node -e \\\\\"require('fs').writeFileSync('%s','')\\\\\"" "$1"; }
   write_pkg() {   # write_pkg <lint-cmd> <build-cmd>
-    printf '{"name":"x","version":"1.0.0","scripts":{"lint":"%s","build":"%s"}}\n' "$1" "$2" > "$n/package.json"
+    printf '{"name":"x","version":"1.0.0","scripts":{"lint":"%s","build":"%s"}%s}\n' "$1" "$2" "${3:-}" > "$n/package.json"
   }
   write_pkg "$(mark lint.ran)" "$(mark build.ran)"
   skip_file="$tmp/nskip"; : > "$skip_file"
@@ -178,6 +178,7 @@ if command -v npm >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
     error "node lint+build: rc=$rc skip=[$(cat "$skip_file")] out=[$out]"
   fi
   rm -f -- "$n/lint.ran" "$n/build.ran"
+  write_pkg "$(mark lint.ran)" "$(mark build.ran)" ',"devDependencies":{"eslint":"9.0.0"}'
   rm -rf -- "$n/node_modules"; : > "$skip_file"
   rc=0; out="$(PREFLIGHT_SKIP_FILE="$skip_file" bash scripts/local_test_node.sh --quick --dir "$n" 2>&1)" || rc=$?
   if [[ $rc -eq 3 && ! -f "$n/lint.ran" && "$(cat "$skip_file")" == *"no node_modules"* ]]; then
@@ -185,7 +186,7 @@ if command -v npm >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   else
     error "node --quick no node_modules: rc=$rc skip=[$(cat "$skip_file")] out=[$out]"
   fi
-  mkdir -p "$n/node_modules"
+  write_pkg "$(mark lint.ran)" "$(mark build.ran)"
   rc=0; out="$(bash scripts/local_test_node.sh --quick --dir "$n" 2>&1)" || rc=$?
   if [[ $rc -eq 3 && -f "$n/lint.ran" && ! -f "$n/build.ran" ]]; then
     note "node --quick: lint runs, build does not"
