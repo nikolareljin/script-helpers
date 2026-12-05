@@ -128,7 +128,7 @@ dev_service_words() {
   done
 }
 
-# dev_svc <svc_fn> [--no-build]: run svc_<fn> with the service words (compose)
+# dev_svc <function> [--no-build]: run svc_start, svc_stop ... with the service words (compose)
 # or with DEV_ARGS (proc, where target words are not service names).
 dev_svc() {
   local fn="$1" w
