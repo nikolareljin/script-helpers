@@ -180,6 +180,28 @@ git -C "$r" config core.hooksPath .other
 [[ "$(git -C "$r" config --get core.hooksPath)" == ".other" ]] && ok "--uninstall never removes another tool's core.hooksPath" \
   || error "foreign-uninstall: core.hooksPath = '$(git -C "$r" config --get core.hooksPath)'"
 
+# 7a. A POSIX-style earlier value (/opt/...) is saved and restored as typed. Git
+#     Bash rewrites such an argument to a native program (C:/Program Files/Git/opt/...),
+#     so the test writes it into the config files directly.
+r="$(new_repo posix-previous)"
+marker_hook "$r/.githooks/pre-commit" committed
+marker_hook "$r/.githooks/pre-push" committed-push
+printf '[core]\n\thooksPath = /opt/employer-hooks\n' >> "$r/.git/config"
+(cd "$r" && bash "$setup" >/dev/null 2>&1) || error "posix-previous: setup failed"
+[[ "$(git -C "$r" config --get script-helpers.previous-hooksPath)" == /opt/employer-hooks ]] && ok "a /posix earlier core.hooksPath is saved as typed" \
+  || error "posix-previous: saved '$(git -C "$r" config --get script-helpers.previous-hooksPath)'"
+(cd "$r" && bash "$setup" --uninstall >/dev/null 2>&1) || error "posix-previous: uninstall failed"
+[[ "$(git -C "$r" config --get core.hooksPath)" == /opt/employer-hooks ]] && ok "--uninstall restores a /posix core.hooksPath as typed" \
+  || error "posix-previous: restored '$(git -C "$r" config --get core.hooksPath)'"
+export SCRIPT_HELPERS_OWNERS=example-owner
+printf '[core]\n\thooksPath = /opt/employer-hooks\n' >> "$GIT_CONFIG_GLOBAL"
+bash "$setup" --global >/dev/null 2>&1 || error "posix-previous: --global failed"
+bash "$setup" --global --uninstall >/dev/null 2>&1 || error "posix-previous: --global --uninstall failed"
+[[ "$(git config --global --get core.hooksPath)" == /opt/employer-hooks ]] && ok "--global --uninstall restores a /posix global core.hooksPath as typed" \
+  || error "posix-previous: global restored '$(git config --global --get core.hooksPath)'"
+git config --global --unset core.hooksPath
+unset SCRIPT_HELPERS_OWNERS
+
 # 8. Another tool's own scripts/git-hooks (not script-helpers') is kept, not mistaken for ours.
 r="$(new_repo own-scripts-dir)"
 marker_hook "$r/.githooks/pre-commit" committed
