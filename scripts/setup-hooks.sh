@@ -214,10 +214,12 @@ unix_path() {
 native_path() {
   if [[ "$ON_WINDOWS" == true ]] && command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi
 }
-# git_config_raw <args>: git config with Git Bash path conversion off. A saved
-# hooks path goes back to git as git stored it; without this, /opt/hooks is
-# rewritten to C:/Program Files/Git/opt/hooks on Windows.
-git_config_raw() { MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' git config "$@"; }
+# git_config_raw <scope> <key> <value>: git config <scope> <key> <value>, with
+# Git Bash path conversion off for <value> only. A saved hooks path goes back to
+# git as git stored it; without this, /opt/hooks becomes C:/Program
+# Files/Git/opt/hooks on Windows. Only the value: the other arguments and the
+# environment are converted as before.
+git_config_raw() { MSYS2_ARG_CONV_EXCL="$3" git config "$1" "$2" "$3"; }
 
 if [[ "$ON_WINDOWS" == true && -n "${LOCALAPPDATA:-}" ]]; then
   data_base="$(unix_path "$LOCALAPPDATA")"
