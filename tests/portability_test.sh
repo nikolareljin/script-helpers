@@ -57,7 +57,7 @@ shell_files() {
         # `pwsh` ends in one: this repository ships a PowerShell library, and
         # matching on the suffix would have run bash-4 and GNU-grep bans over it
         # and then failed its shebang for not saying bash.
-        first="$(head -n1 "$f" 2>/dev/null)"
+        first=""; IFS= read -r first 2>/dev/null < "$f" || true
         if [[ "$first" == '#!'* ]]; then
           interp="${first#\#!}"
           # `#! /bin/sh` is a valid shebang with a space after the magic; without
@@ -164,7 +164,8 @@ ban "md5sum/sha256sum are GNU" \
     '(^|[^[:alnum:]_])(md5sum|sha256sum)([^[:alnum:]_]|$)' \
     "lib/file.sh" \
     "lib/foxguard.sh" "lib/gitleaks.sh" "lib/ollama_install.sh" \
-    "scripts/gen_brew_formula.sh" "tests/gitleaks_install_test.sh" "tests/fetch_test.sh"
+    "scripts/gen_brew_formula.sh" "tests/gitleaks_install_test.sh" "tests/fetch_test.sh" \
+    "tests/lint_actionlint_test.sh"
     # lib/file.sh: verify_checksum's default; guarded by command_exists and
     # tracked as a follow-up, not reachable from ./dev. The others: a fallback
     # after shasum, which macOS always has, for a minimal Linux (Alpine, slim
@@ -210,7 +211,7 @@ ban "bare \$OSTYPE under set -u; use get_os/is_macos" \
 # whatever the user has installed.
 while IFS= read -r f; do
   [[ -n "$f" ]] || continue
-  first="$(head -n1 "$f")"
+  first=""; IFS= read -r first < "$f" || true
   case "$first" in
     '#!/usr/bin/env bash') ;;
     '#!'*) error "shebang is not '#!/usr/bin/env bash' -> $f: $first" ;;

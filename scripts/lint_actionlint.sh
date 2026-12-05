@@ -10,8 +10,8 @@
 #   0  No finding (also -h/--help).
 #   1  actionlint reported a finding.
 #   2  Unknown option.
-#   3  Unsupported platform, download failed, the archive did not match its
-#      pinned SHA-256, or actionlint itself failed.
+#   3  Unsupported platform, download failed, no SHA-256 tool,
+#      the archive did not match its pinned SHA-256, or actionlint itself failed.
 # EXAMPLE:
 #   scripts/lint_actionlint.sh
 # ----------------------------------------------------
@@ -26,6 +26,8 @@ root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")"/.. && pwd)"
 source "$root_dir/lib/ci_defaults.sh"
 # shellcheck source=/dev/null
 source "$root_dir/lib/fetch.sh"
+# shellcheck source=/dev/null
+source "$root_dir/lib/foxguard.sh"
 
 usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
 
@@ -50,9 +52,12 @@ case "$(uname -s)/$(uname -m)" in
   *) echo "lint_actionlint: no pinned actionlint for $(uname -s)/$(uname -m)" >&2; exit 3;;
 esac
 
+# shasum (macOS), sha256sum (Linux, Alpine) or openssl, whichever exists.
 sha256_of() {
-  if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print $1}'
-  else openssl dgst -sha256 "$1" | awk '{print $NF}'; fi
+  foxguard_sha256 "$1" || {
+    echo "lint_actionlint: no SHA-256 tool (shasum, openssl or coreutils) to check the archive" >&2
+    exit 3
+  }
 }
 
 # The archive is cached and checked against the pin on every run, so a cache
