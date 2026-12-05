@@ -3,9 +3,11 @@
 ### Added
 
 - **CI lints workflows with actionlint.** `scripts/lint_actionlint.sh` (`make lint-actionlint`) downloads actionlint 1.7.12, refuses an archive whose SHA-256 does not match `lib/ci_defaults.sh`, and runs it on `.github/workflows`; `lint-and-examples` runs it. Exit 1 on a finding, 3 when the binary cannot be had or fails. Tests: `tests/lint_actionlint_test.sh` (fail without the change). Closes https://github.com/nikolareljin/script-helpers/issues/226
+- **`setup-hooks.ps1 --print-bash`.** Prints the bash path `Find-GitBash` picks and exits 0, or exits 2 with the usual message when Git Bash is missing; with any other argument it exits 2. A tool that runs `setup-hooks.sh` itself uses this lookup instead of a copy. Tests: `ps/tests/setup_hooks_print_bash_test.ps1`, run under Windows PowerShell and pwsh on `windows-security-hooks` and on the `powershell` job (fail without the change). Closes https://github.com/nikolareljin/script-helpers/issues/176
 
 ### Changed
 
+- **CI runs the PowerShell behaviour tests from a file.** Fed to `pwsh -Command -` on stdin, the step ignored `exit $failed` and passed with a failing `ps/tests/*_test.ps1`. With this change and the new test alone the `powershell` job fails, as it should.
 - **CI skips the shell steps and the Windows and PowerShell jobs on a docs-only pull request.** A change touching only `docs/**`, `site/**` or `*.md` (not `CHANGELOG.md` or the generated `docs/commands.md`, nor `*.md` under `tests/` or `templates/`) is classified by `scripts/ci_docs_only.sh`; jobs skip by a job-level `if:`, so the required `lint-and-examples` check still runs and reports. Push to `main` runs everything. Tests: `tests/ci_docs_only_test.sh` (fail without the change). Closes https://github.com/nikolareljin/script-helpers/issues/227
 
 ### Fixed

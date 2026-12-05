@@ -697,6 +697,10 @@ Git Bash: the same commands as on Linux. `setup-hooks.ps1` finds Git Bash
 folders) and runs `setup-hooks.sh` with the same arguments. Without Git Bash it
 stops with exit 2 and names what to install.
 
+A tool that runs `setup-hooks.sh` itself asks for the same Git Bash with
+`setup-hooks.ps1 --print-bash`: it prints the `bash.exe` path and exits 0, or
+exits 2 with the message above. Ask once per run and keep the path.
+
 ### What it writes
 
 | Command | Writes |
