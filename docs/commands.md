@@ -164,16 +164,17 @@ source scripts/security_hooks.sh && sec_pre_push "$refs_file" origin "$url" || e
 Run the Bash hook setup command through Git Bash from PowerShell.
 
 ```text
-Usage: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\setup-hooks.ps1 [setup-hooks options]
+Usage: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\setup-hooks.ps1 [setup-hooks options | --print-bash]
 Arguments are passed unchanged to scripts/setup-hooks.sh.
+  --print-bash  Print the bash this script would run (Git Bash on Windows) and exit; nothing else runs.
 ```
 
 Exit codes:
 
 ```text
-0  The Bash setup command completed successfully.
+0  The Bash setup command completed successfully, or --print-bash printed the path.
 *  Any other code is scripts/setup-hooks.sh's own, passed through unchanged.
-2  Also returned when Git Bash was not found on Windows.
+2  Also returned when Git Bash was not found on Windows, or --print-bash came with other arguments.
 ```
 
 Example:
