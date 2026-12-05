@@ -8,6 +8,10 @@
 
 - **CI skips the shell steps and the Windows and PowerShell jobs on a docs-only pull request.** A change touching only `docs/**`, `site/**` or `*.md` (not `CHANGELOG.md` or the generated `docs/commands.md`, nor `*.md` under `tests/` or `templates/`) is classified by `scripts/ci_docs_only.sh`; jobs skip by a job-level `if:`, so the required `lint-and-examples` check still runs and reports. Push to `main` runs everything. Tests: `tests/ci_docs_only_test.sh` (fail without the change). Closes https://github.com/nikolareljin/script-helpers/issues/227
 
+### Fixed
+
+- **`make test-bash32` passes on `main` again.** `scripts/lint_actionlint.sh` checked the archive with `shasum` or else `openssl`, so a host with only `sha256sum` (Alpine, the bash 3.2 image) failed with exit 127; it now uses `foxguard_sha256` (shasum, sha256sum, openssl) and exits 3 when none exists. `tests/lint_actionlint_test.sh` computed its fixture checksum with bare `shasum`; it uses the same helper and covers a sha256sum-only `PATH` (fails without the fix). The `publish_homebrew_test.sh` failure reported in the issue was fixed by https://github.com/nikolareljin/script-helpers/pull/242 (it runs from its temp directory). Closes https://github.com/nikolareljin/script-helpers/issues/156
+
 ## 2026-12-03 — v0.67.6
 
 ### Fixed

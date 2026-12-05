@@ -2881,8 +2881,8 @@ Exit codes:
 0  No finding (also -h/--help).
 1  actionlint reported a finding.
 2  Unknown option.
-3  Unsupported platform, download failed, the archive did not match its
-pinned SHA-256, or actionlint itself failed.
+3  Unsupported platform, download failed, no shasum, sha256sum or openssl,
+the archive did not match its pinned SHA-256, or actionlint itself failed.
 ```
 
 Example:
