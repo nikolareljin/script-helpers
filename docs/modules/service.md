@@ -44,19 +44,20 @@ process that would not stop), 2 usage (bad `SVC_*` configuration or argument).
 Functions
 ---------
 
-- svc_start [--build]
+- svc_start [--build] [service ...]
   - Purpose: start the services, wait for `SVC_HEALTH_URL`, print `SVC_URLS`.
-  - compose: `check_docker`, then `compose up -d [--build]` from `SVC_ROOT`. Ports are checked only when the stack is down (`compose ps -q` is empty).
+  - compose: `check_docker`, then `compose up -d [--build] [service ...]` from `SVC_ROOT`. Ports are checked only when the stack is down (`compose ps -q` is empty).
   - proc: each process not already running is detached into its own session and process group, stdout and stderr appended to `.run/<name>.log`. One already running is reported and left alone; all running exits 0. Ports are checked only when none of the processes is running. Without a health URL, a process that exits within a second fails the start with its log tail.
+  - Service names are compose only; one with `SVC_BACKEND=proc` is a usage error (2).
   - Returns: 0 started or already running; 1 port taken (the message names the owner and the setting to change), docker unavailable, `curl` missing with `SVC_HEALTH_URL` set (checked before anything starts), not ready; 2 usage.
 
-- svc_stop
+- svc_stop [service ...]
   - Purpose: stop the services.
-  - compose: `compose down --timeout SVC_STOP_TIMEOUT`, or `compose stop --timeout ...` with `SVC_STOP_MODE=stop`.
+  - compose: `compose down --timeout SVC_STOP_TIMEOUT`, or `compose stop --timeout ...` with `SVC_STOP_MODE=stop`. Named services: `compose stop --timeout ... <service ...>`, never `down`.
   - proc: TERM to the whole process group (children included), wait `SVC_STOP_TIMEOUT`, then KILL; remove the pidfile.
   - Returns: 0 stopped or nothing running; 1 a group survived KILL; 2 usage.
 
-- svc_restart [--build]
+- svc_restart [--build] [service ...]
   - Purpose: `svc_stop`, then `svc_start` with the same arguments.
 
 - svc_status
@@ -64,10 +65,10 @@ Functions
   - compose: `compose ps`. proc: one line per process, `name: running (pid N)` or `name: stopped`.
   - Returns: 0 when everything is up and healthy; 1 otherwise; 2 usage.
 
-- svc_logs [name]
-  - Purpose: follow the logs of one service, or of all.
-  - compose: `compose logs -f [name]`. proc: `tail -f` on `.run/<name>.log` (all logs without a name).
-  - Returns: 2 for a name not in `SVC_PROCS` (proc backend).
+- svc_logs [name ...]
+  - Purpose: follow the logs of the named services, or of all.
+  - compose: `compose logs -f [name ...]`. proc: `tail -f` on `.run/<name>.log` (all logs without a name).
+  - Returns: 2 for a name not in `SVC_PROCS`, or more than one name (proc backend).
 
 - svc_wait_ready
   - Purpose: poll `SVC_HEALTH_URL` once a second until it answers or `SVC_READY_TIMEOUT` runs out.

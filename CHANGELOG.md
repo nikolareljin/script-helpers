@@ -8,6 +8,10 @@
 
 - **CI skips the shell steps and the Windows and PowerShell jobs on a docs-only pull request.** A change touching only `docs/**`, `site/**` or `*.md` (not `CHANGELOG.md` or the generated `docs/commands.md`, nor `*.md` under `tests/` or `templates/`) is classified by `scripts/ci_docs_only.sh`; jobs skip by a job-level `if:`, so the required `lint-and-examples` check still runs and reports. Push to `main` runs everything. Tests: `tests/ci_docs_only_test.sh` (fail without the change). Closes https://github.com/nikolareljin/script-helpers/issues/227
 
+### Fixed
+
+- **`./dev` overrides of shared verbs see the words after the verb.** `parse_dev_options` takes `backend`, `frontend`, `web` ... as `DEV_TARGET`, a second one replacing the first, so `./dev start backend frontend` reached `project_start` and compose as `DEV_TARGET=frontend` with nothing else. The template now keeps the words as typed in `DEV_VERB_ARGS` (`$DEV_VERB_ARGS` in `cli.ps1`), and with `SVC_BACKEND=compose`, `start`, `stop`, `restart` and `logs` pass them to compose as service names. `svc_start`, `svc_stop`, `svc_restart` and `svc_logs` take compose service names; a named `svc_stop` runs `compose stop`, never `down`. Tests: `tests/dev_service_verbs_test.sh`, `tests/service_test.sh` (fail without the change). Closes https://github.com/nikolareljin/script-helpers/issues/160
+
 ## 2026-12-03 — v0.67.6
 
 ### Fixed

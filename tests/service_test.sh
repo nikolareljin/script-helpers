@@ -340,6 +340,20 @@ unset SVC_STOP_MODE
 svc_logs api >"$out" 2>&1
 check "compose logs follows one service" "docker compose -f compose.yml -f compose dev.yml -p demo logs -f api" "$(calls)"
 : >"$DOCKER_CALLS"
+svc_start --build backend frontend >"$out" 2>&1; check "compose start with service names exits 0" 0 $?
+check "compose start passes the service names" "docker compose -f compose.yml -f compose dev.yml -p demo ps -q
+docker compose -f compose.yml -f compose dev.yml -p demo up -d --build backend frontend" "$(calls)"
+: >"$DOCKER_CALLS"
+svc_stop backend frontend >"$out" 2>&1; check "compose stop with service names exits 0" 0 $?
+check "compose stop of named services is stop, not down" "docker compose -f compose.yml -f compose dev.yml -p demo stop --timeout 7 backend frontend" "$(calls)"
+: >"$DOCKER_CALLS"
+svc_logs backend frontend >"$out" 2>&1
+check "compose logs takes several services" "docker compose -f compose.yml -f compose dev.yml -p demo logs -f backend frontend" "$(calls)"
+: >"$DOCKER_CALLS"
+svc_start 'bad name' >"$out" 2>&1; check "compose start refuses a bad service name (2)" 2 $?
+svc_logs --env >"$out" 2>&1; check "compose logs refuses an option as a service name (2)" 2 $?
+check "nothing runs for a bad service name" "" "$(calls)"
+: >"$DOCKER_CALLS"
 DOCKER_DOWN=1 svc_start >"$out" 2>&1; check "docker daemon down fails start" 1 $?
 check "nothing is brought up with docker down" "" "$(calls)"
 

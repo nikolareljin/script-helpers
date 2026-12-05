@@ -145,6 +145,23 @@ said "compose: the logs shim shows the stack's logs" "$out" "hello from compose"
 out="$(crun ./dev stop)"; rc=$?
 check "compose: ./dev stop" 0 "$rc"
 check "runs compose down" 1 "$(grep -c -- "-p verbs down" "$DOCKER_LOG")"
+# Service names that are also target words (backend, frontend) reach compose, all of them.
+: >"$DOCKER_LOG"
+out="$(crun ./dev start backend frontend)"; rc=$?
+check "compose: ./dev start backend frontend" 0 "$rc"
+check "runs compose up -d for both services" 1 "$(grep -c -- "-p verbs up -d backend frontend\$" "$DOCKER_LOG")"
+out="$(crun ./dev logs backend frontend)"; rc=$?
+check "compose: ./dev logs backend frontend asks for both" 1 "$(grep -c -- "-p verbs logs --tail 100 backend frontend\$" "$DOCKER_LOG")"
+out="$(crun ./dev stop backend --verbose)"; rc=$?
+check "compose: ./dev stop backend stops that service only" 1 "$(grep -c -- "-p verbs stop --timeout 10 backend\$" "$DOCKER_LOG")"
+
+# An override of a shared verb sees the words after the verb as typed.
+orepo="$(new_repo override)" || exit 1
+cat >"$orepo/scripts/project.sh" <<'EOF'
+project_start() { echo "start: target=$DEV_TARGET words=${DEV_VERB_ARGS[*]}"; }
+EOF
+out="$(run "$orepo" ./dev start backend frontend)"; rc=$?
+check "project_start gets DEV_VERB_ARGS as typed" "0:start: target=frontend words=backend frontend" "$rc:$out"
 
 # --- no services declared: not applicable, exit 3 ---------------------------------
 nrepo="$(new_repo none)" || exit 1
