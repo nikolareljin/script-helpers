@@ -30,7 +30,9 @@ bash tests/portability_test.sh   # static scan for GNU-only and bash-4-only cons
 ```
 
 CI runs the suite on macOS under `/bin/bash` for every change touching shell
-code. See `docs/usage.md` for the iOS verbs (`./dev deploy ios`) and the
+code. A pull request that touches only `docs/**`, `site/**` or `*.md`
+(not `CHANGELOG.md`) skips the shell steps and the Windows and PowerShell jobs;
+`scripts/ci_docs_only.sh` decides. See `docs/usage.md` for the iOS verbs (`./dev deploy ios`) and the
 preflight `ios` stack.
 
 ShellCheck gates every tracked shell file: `*.sh`, plus files with a `sh`, `bash`,
