@@ -403,6 +403,13 @@ then [service](modules/service.md) when the repository declares `SVC_BACKEND`
 file's stack with containers kept; `logs android` and `logs ios` stay device
 logs. `status` also prints `SVC_STATUS_URL` when it is set.
 
+An override of a standard verb (`project_start` ...) reads the words after the
+verb as typed in `DEV_VERB_ARGS` (`$DEV_VERB_ARGS` in `Project-<Verb>`). Target
+words such as `backend` and `frontend` are also parsed into `DEV_TARGET`, the
+last one winning, so `./dev start backend frontend` gives `DEV_TARGET=frontend`
+and `DEV_VERB_ARGS=(backend frontend)`. With `SVC_BACKEND=compose`, `start`,
+`stop`, `restart` and `logs` pass those words to compose as service names.
+
 Any other verb runs `project_<verb>`, with its arguments as typed (a `-` in
 the verb is `_` in the name: `./dev user-add bob` runs `project_user_add bob`),
 and `./dev --help` lists those verbs. A repository may add verbs, not redefine a
