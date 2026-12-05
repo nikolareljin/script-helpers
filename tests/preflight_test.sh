@@ -20,7 +20,8 @@ trap 'if [[ ${BASHPID-$$} == "$$" ]]; then rm -rf "$tmp"; fi' EXIT
 
 PF="$ROOT_DIR/scripts/preflight.sh"
 # preflight refuses to run under CI by design; these are detection tests.
-run_list() { CI="" bash "$PF" --dir "$1" --list 2>/dev/null; }
+# From inside the directory: the output names stacks relative to it either way.
+run_list() { (cd -- "$1" && CI="" bash "$PF" --dir . --list 2>/dev/null); }
 
 has_pair() {
   # has_pair <output> <stack> <dir>
@@ -153,10 +154,13 @@ mkdir -p "$sib/admin" "$sib/api" "$sib/dashboard"
 : > "$sib/api/requirements.txt"
 : > "$sib/dashboard/package.json"
 out="$(run_list "$sib")"
-for d in . admin api; do
+for d in . api; do
   if has_pair "$out" python "$d"; then note "siblings: python $d detected"
   else error "siblings: python $d missing from [$out]"; fi
 done
+# admin/ has manage.py: a django project, checked as django rather than python.
+if has_pair "$out" django admin && ! has_pair "$out" python admin; then note "siblings: django admin detected"
+else error "siblings: want django admin and no python admin in [$out]"; fi
 if has_pair "$out" node dashboard; then note "siblings: node dashboard detected"
 else error "siblings: node dashboard missing from [$out]"; fi
 

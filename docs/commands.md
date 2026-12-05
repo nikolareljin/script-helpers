@@ -941,8 +941,8 @@ Usage: bash scripts/preflight.sh [--quick] [--stack <name>] [--docker] [--skip-s
                     is all it does.
                     This is what the pre-push hook uses.
   --stack <name>    Check one stack only, instead of every stack detected.
-                    Repeatable. One of: flutter gradle ios node python go rust
-                    php make.
+                    Repeatable. One of: flutter gradle ios node python django
+                    go rust php make.
   --docker          Reproduce CI in containers via the ci_*.sh runners, using
                     the images pinned in lib/ci_defaults.sh. Slower and closer
                     to CI. The default runs on the host, which is what makes
@@ -1920,6 +1920,39 @@ Example:
   bash scripts/local_test_bash32.sh --test tests/version_test.sh
 ```
 
+### `scripts/local_test_django.sh`
+
+Run a Django project's CI checks (migrations, makemigrations --check, manage.py test) through ci_django.sh, on the host or in a python image.
+
+```text
+Usage: bash scripts/local_test_django.sh [--dir <path>] [--quick] [--docker]
+  --dir       Directory holding manage.py, relative to the repository root (default: .).
+  --quick     On the host, skip the dependency install. In a python image the
+              install always runs: the container starts empty.
+  --docker    Always run in the python image from lib/ci_defaults.sh.
+  -h, --help  Show this help and exit.
+
+  The host runs the checks when the project or the repository root has a
+  venv/ or .venv/, or when `python` on PATH accepts pip installs. Otherwise
+  (no `python`, or a PEP 668 "externally managed" interpreter) they run in
+  the python image.
+```
+
+Exit codes:
+
+```text
+0  Every check passed.
+1  A check failed, or bad arguments.
+N  ci_django.sh's own code (2: an argument it refuses).
+3  Nothing could be checked: the image is needed and docker is not installed. preflight reports it as SKIP.
+```
+
+Example:
+
+```text
+  bash scripts/local_test_django.sh --dir backend
+```
+
 ### `scripts/local_test_flutter.sh`
 
 Fetch dependencies, analyze, and test a Flutter project.
@@ -2002,13 +2035,13 @@ Example:
 
 ### `scripts/local_test_node.sh`
 
-Install dependencies and run tests for Node/npm projects. npm test runs with CI=true unless CI is set, so react-scripts test and vitest run once instead of watching.
+Install dependencies, then run the lint, test and build scripts for Node/npm projects (each when package.json declares it). npm test runs with CI=true unless CI is set, so react-scripts test and vitest run once instead of watching.
 
 ```text
 Usage: bash scripts/local_test_node.sh [--quick] [--workspace <name>]
   --dir     Project directory, relative to the repository root (default: .).
-  --quick       Skip install; run tests against existing node_modules.
-  --workspace   Run tests only for a specific npm workspace.
+  --quick       Skip install and build; run lint and tests against existing node_modules.
+  --workspace   Run tests only for a specific npm workspace (no lint or build).
   -h, --help  Show this help and exit.
 ```
 
@@ -2017,7 +2050,9 @@ Exit codes:
 ```text
 0  Every check that ran passed.
 1  A check failed, or bad arguments.
-3  Nothing could be checked: package.json declares no test script. preflight reports it as SKIP.
+3  package.json declares no test script (lint and build still run first when
+declared, and a failure there is exit 1), or --quick found dependencies declared and no node_modules.
+preflight reports it as SKIP.
 N  The failing tool's own exit code, passed through (set -e).
 ```
 
