@@ -16,9 +16,10 @@
 #
 # Documentation is docs/**, site/** and any *.md outside tests/ and templates/
 # (fixtures and shipped files), except CHANGELOG.md and docs/commands.md. A
-# CHANGELOG-only release PR gates the tag, and docs/commands.md is generated
-# and checked by tests/command_reference_test.sh, so both run the full
-# suite. An empty list, or a diff git cannot produce, prints false.
+# CHANGELOG-only release PR gates the tag, docs/commands.md is generated and
+# checked by tests/command_reference_test.sh, and tests read docs/modules/ and
+# docs/local-models.md, so all of them run the full suite. An empty list, or a
+# diff git cannot produce, prints false.
 set -euo pipefail
 
 usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; }
@@ -40,6 +41,10 @@ fi
 is_doc() {
   case "$1" in
     CHANGELOG.md|docs/commands.md|tests/*|templates/*) return 1;;
+    # Tests read these: tests/ollama_select_test.sh checks docs/local-models.md
+    # and docs/modules/ollama_endpoint.md, tests/service_client_test.sh
+    # docs/modules/http.md. tests/ci_docs_only_test.sh fails on a new one.
+    docs/local-models.md|docs/modules/*) return 1;;
     docs/*|site/*|*.md) return 0;;
     *) return 1;;
   esac

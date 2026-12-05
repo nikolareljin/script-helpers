@@ -24,6 +24,9 @@ expect true  'README.md\ndocs/assets/x.png\nsite/index.html'
 expect true  'lib/README.md'
 expect false 'CHANGELOG.md'
 expect false 'docs/commands.md'
+expect false 'docs/local-models.md'
+expect false 'docs/modules/http.md'
+expect false 'docs/modules/ollama_endpoint.md'
 expect false 'README.md\nCHANGELOG.md'
 expect false 'docs/usage.md\nlib/foo.sh'
 expect false 'tests/fixtures/a.md'
@@ -32,6 +35,19 @@ expect false 'mkdocs.yml'
 expect false '.github/workflows/ci.yml'
 expect false ''
 expect false 'docsx/a.sh'
+
+# A doc a test names must run the suite, or a docs-only PR edits what the test
+# checks and the break shows on main. These three appear only in fixture or
+# message text, not as a file a test reads from this repository.
+mentioned_only="README.md docs/README.md docs/usage.md"
+while IFS= read -r doc; do
+  [[ "$(printf '%s\n' "$doc" | bash scripts/ci_docs_only.sh)" == true ]] || continue
+  case " $mentioned_only " in *" $doc "*) continue;; esac
+  re="$(printf '%s' "$doc" | sed 's/[][\\.*^$+?(){}|]/\\&/g')"
+  if git grep -q -E -e "(^|[^A-Za-z0-9_./-])${re}(\$|[^A-Za-z0-9_./-])" -- tests/ ':!tests/ci_docs_only_test.sh'; then
+    error "$doc is named by a test but counts as docs-only; add it to is_doc in scripts/ci_docs_only.sh"
+  fi
+done < <(git ls-files -- 'docs/*' 'site/*' '*.md')
 
 rc=0; bash scripts/ci_docs_only.sh --base HEAD >/dev/null 2>&1 || rc=$?
 [[ "$rc" -eq 2 ]] || error "--base without --head: want exit 2, got $rc"
