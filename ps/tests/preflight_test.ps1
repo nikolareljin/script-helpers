@@ -85,7 +85,7 @@ try {
 
     # 3. -SecurityOnly audits each project in its own directory.
     $r = New-Repo 'audits'
-    New-Item -ItemType Directory -Path (Join-Path $rd 'backend'), (Join-Path $r 'frontend') | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $r 'backend'), (Join-Path $r 'frontend') | Out-Null
     Set-Content -Path (Join-Path $r 'backend/pyproject.toml') -Value "[project]`nname = `"b`"`nversion = `"0.1.0`""
     Set-Content -Path (Join-Path $r 'frontend/package.json') -Value '{"name":"f","version":"1.0.0"}'
     Set-Content -Path (Join-Path $r 'frontend/package-lock.json') -Value '{}'
