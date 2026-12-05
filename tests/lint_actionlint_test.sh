@@ -36,12 +36,13 @@ exit 1
 CURL
 chmod +x "$tmp/bin/curl"
 
+# The pinned SHA-256 for every platform is set to $want_sha for the run.
 run() {
-  local sha="$1"; shift
+  local sha="$want_sha"
   XDG_CACHE_HOME="$tmp/cache" PATH="$tmp/bin:$PATH" \
     CI_DEFAULT_ACTIONLINT_SHA256_LINUX_AMD64="$sha" CI_DEFAULT_ACTIONLINT_SHA256_LINUX_ARM64="$sha" \
     CI_DEFAULT_ACTIONLINT_SHA256_DARWIN_AMD64="$sha" CI_DEFAULT_ACTIONLINT_SHA256_DARWIN_ARM64="$sha" \
-    bash scripts/lint_actionlint.sh "$@"
+    bash scripts/lint_actionlint.sh "${run_args[@]}"
 }
 
 printf 'on: push\n' > "$tmp/ok.yml"
@@ -49,24 +50,24 @@ printf 'BROKEN\n' > "$tmp/bad.yml"
 printf 'FATAL\n' > "$tmp/fatal.yml"
 
 # A checksum mismatch is refused and nothing is cached.
-rc=0; out="$(run 0000000000000000000000000000000000000000000000000000000000000000 "$tmp/ok.yml" 2>&1)" || rc=$?
+rc=0; out="$(want_sha=0000000000000000000000000000000000000000000000000000000000000000; run_args=("$tmp/ok.yml"); run 2>&1)" || rc=$?
 [[ "$rc" -eq 3 && "$out" == *"does not match the pinned"* ]] || error "mismatch: rc=$rc out=$out"
 [[ -z "$(find "$tmp/cache" -type f 2>/dev/null)" ]] || error "mismatch left a file in the cache"
 
-rc=0; run "$good_sha" "$tmp/ok.yml" >/dev/null 2>&1 || rc=$?
+rc=0; want_sha="$good_sha"; run_args=("$tmp/ok.yml"); run >/dev/null 2>&1 || rc=$?
 [[ "$rc" -eq 0 ]] || error "clean workflow: want 0, got $rc"
-rc=0; out="$(run "$good_sha" "$tmp/bad.yml" 2>&1)" || rc=$?
+rc=0; out="$(want_sha="$good_sha"; run_args=("$tmp/bad.yml"); run 2>&1)" || rc=$?
 [[ "$rc" -eq 1 && "$out" == *"broken [stub]"* ]] || error "finding: want 1, got $rc ($out)"
-rc=0; run "$good_sha" "$tmp/fatal.yml" >/dev/null 2>&1 || rc=$?
+rc=0; want_sha="$good_sha"; run_args=("$tmp/fatal.yml"); run >/dev/null 2>&1 || rc=$?
 [[ "$rc" -eq 3 ]] || error "actionlint failure: want 3, got $rc"
 
 # The cached binary is reused: one download for all runs above.
 n="$(grep -c -- '-o' "$tmp/curl.log" || true)"
 [[ "$n" -eq 2 ]] || error "want 2 downloads (mismatch + first good), got $n"
 
-rc=0; out="$(run "$good_sha" --install)" || rc=$?
+rc=0; out="$(want_sha="$good_sha"; run_args=(--install); run)" || rc=$?
 [[ "$rc" -eq 0 && -x "$out" ]] || error "--install: rc=$rc path=$out"
-rc=0; run "$good_sha" --bogus >/dev/null 2>&1 || rc=$?
+rc=0; want_sha="$good_sha"; run_args=(--bogus); run >/dev/null 2>&1 || rc=$?
 [[ "$rc" -eq 2 ]] || error "unknown option: want 2, got $rc"
 
 # CI runs it, in the required job.
