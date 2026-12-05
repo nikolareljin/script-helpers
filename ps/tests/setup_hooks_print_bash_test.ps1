@@ -1,6 +1,6 @@
 # Behaviour tests for scripts/setup-hooks.ps1 --print-bash: the bash path the
 # script runs, for a tool that runs setup-hooks.sh itself. On Windows the
-# lookup order (CLAUDE_CODE_GIT_BASH_PATH first) and the not-found exit 2 are
+# lookup order (CLAUDE_CODE_GIT_BASH_PATH first) and an empty lookup are
 # checked too.
 #
 # Usage: pwsh -NoProfile -File ps/tests/setup_hooks_print_bash_test.ps1
@@ -71,16 +71,16 @@ if ($onWindows) {
         }
 
         # Nothing to find: no override, no git on PATH, empty install folders.
+        # Windows resets ProgramFiles in every new process, so this runs the
+        # script's own Find-GitBash here rather than in a child.
         Remove-Item Env:CLAUDE_CODE_GIT_BASH_PATH -ErrorAction SilentlyContinue
         $env:PATH = Join-Path $env:SystemRoot 'System32'
         $env:ProgramFiles = $empty; ${env:ProgramFiles(x86)} = $empty; $env:LOCALAPPDATA = $empty
-        run_setup --print-bash
-        $text = $script:out -join "`n"
-        if ($script:rc -eq 2 -and $text -like '*Git Bash was not found*') {
-            note 'PASS: no Git Bash: exit 2 with the usual message'
-        } else {
-            fail "no Git Bash: rc=$($script:rc) out=[$($script:out -join ' | ')]"
-        }
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($setup, [ref]$null, [ref]$null)
+        $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Find-GitBash' }, $true)
+        . ([scriptblock]::Create($fn.Extent.Text))
+        $found = Find-GitBash
+        if ($null -eq $found) { note 'PASS: no Git Bash anywhere: Find-GitBash returns nothing' } else { fail "no Git Bash: Find-GitBash returned '$found'" }
     } finally {
         foreach ($v in $saved.Keys) { [Environment]::SetEnvironmentVariable($v, $saved[$v], 'Process') }
         Remove-Item -Recurse -Force -LiteralPath $empty -ErrorAction SilentlyContinue
