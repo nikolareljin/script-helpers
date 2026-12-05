@@ -10,7 +10,7 @@
 #   0  No finding (also -h/--help).
 #   1  actionlint reported a finding.
 #   2  Unknown option.
-#   3  Unsupported platform, download failed, no shasum, sha256sum or openssl,
+#   3  Unsupported platform, download failed, no SHA-256 tool,
 #      the archive did not match its pinned SHA-256, or actionlint itself failed.
 # EXAMPLE:
 #   scripts/lint_actionlint.sh
@@ -55,7 +55,7 @@ esac
 # shasum (macOS), sha256sum (Linux, Alpine) or openssl, whichever exists.
 sha256_of() {
   foxguard_sha256 "$1" || {
-    echo "lint_actionlint: no shasum, sha256sum or openssl to check the archive" >&2
+    echo "lint_actionlint: no SHA-256 tool (shasum, openssl or coreutils) to check the archive" >&2
     exit 3
   }
 }
