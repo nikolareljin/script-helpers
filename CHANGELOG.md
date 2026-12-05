@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Added
+
+- **CI lints workflows with actionlint.** `scripts/lint_actionlint.sh` (`make lint-actionlint`) downloads actionlint 1.7.12, refuses an archive whose SHA-256 does not match `lib/ci_defaults.sh`, and runs it on `.github/workflows`; `lint-and-examples` runs it. Exit 1 on a finding, 3 when the binary cannot be had or fails. Tests: `tests/lint_actionlint_test.sh` (fail without the change). Closes https://github.com/nikolareljin/script-helpers/issues/226
+
 ## 2026-12-03 — v0.67.6
 
 ### Fixed

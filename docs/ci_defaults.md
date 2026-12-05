@@ -19,6 +19,8 @@ lib/ci_defaults.sh          <-- single source of truth for all versions
         NODE_VERSION="$CI_DEFAULT_NODE_VERSION"
         GITLEAKS_VERSION="$CI_DEFAULT_GITLEAKS_VERSION"
         foxguard: CI_DEFAULT_FOXGUARD_VERSION + SHA-256 per platform (lib/foxguard.sh)
+  +-- scripts/lint_actionlint.sh
+        CI_DEFAULT_ACTIONLINT_VERSION + SHA-256 per platform
 ```
 
 ## Overriding at runtime

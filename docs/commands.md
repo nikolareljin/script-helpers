@@ -2839,6 +2839,33 @@ Example:
 ./install_ollama_model.sh -i -D -R -e .env
 ```
 
+### `scripts/lint_actionlint.sh`
+
+Lint GitHub Actions workflows with the pinned actionlint, downloaded and SHA-256 checked.
+
+```text
+Usage: scripts/lint_actionlint.sh [--install] [-h] [workflow ...]
+  --install     Download and check the pinned actionlint, print its path, and exit.
+  workflow ...  Files to lint (default: actionlint finds .github/workflows).
+  -h, --help    Show this help message.
+```
+
+Exit codes:
+
+```text
+0  No finding (also -h/--help).
+1  actionlint reported a finding.
+2  Unknown option.
+3  Unsupported platform, download failed, the archive did not match its
+pinned SHA-256, or actionlint itself failed.
+```
+
+Example:
+
+```text
+  scripts/lint_actionlint.sh
+```
+
 ### `scripts/lint_docs.sh`
 
 Validate docs coverage: modules, functions, the API index, the module lists in README.md and docs/README.md, every script, bin/ command and config/ file, and the module counts.
