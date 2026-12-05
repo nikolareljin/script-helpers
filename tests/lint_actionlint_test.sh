@@ -98,6 +98,17 @@ if command -v sha256sum >/dev/null 2>&1; then
     CI_DEFAULT_ACTIONLINT_SHA256_DARWIN_AMD64="$good_sha" CI_DEFAULT_ACTIONLINT_SHA256_DARWIN_ARM64="$good_sha" \
     "$tmp/only256/bash" scripts/lint_actionlint.sh "$tmp/ok.yml" 2>&1)" || rc=$?
   [[ "$rc" -eq 0 ]] || error "sha256sum only: want 0, got $rc ($out)"
+
+  # No SHA-256 tool at all: exit 3 naming that, not a "does not match" on an
+  # empty hash.
+  rm -f -- "$tmp/only256/sha256sum"; rm -rf -- "$tmp/cache"
+  rc=0
+  out="$(XDG_CACHE_HOME="$tmp/cache" PATH="$tmp/bin:$tmp/only256" \
+    CI_DEFAULT_ACTIONLINT_SHA256_LINUX_AMD64="$good_sha" CI_DEFAULT_ACTIONLINT_SHA256_LINUX_ARM64="$good_sha" \
+    CI_DEFAULT_ACTIONLINT_SHA256_DARWIN_AMD64="$good_sha" CI_DEFAULT_ACTIONLINT_SHA256_DARWIN_ARM64="$good_sha" \
+    "$tmp/only256/bash" scripts/lint_actionlint.sh "$tmp/ok.yml" 2>&1)" || rc=$?
+  [[ "$rc" -eq 3 && "$out" == *"no SHA-256 tool"* && "$out" != *"does not match"* ]] ||
+    error "no SHA-256 tool: want 3 and only that message, got $rc ($out)"
 fi
 
 # CI runs it, in the required job.
