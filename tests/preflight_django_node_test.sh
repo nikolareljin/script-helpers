@@ -178,6 +178,14 @@ if command -v npm >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
     error "node lint+build: rc=$rc skip=[$(cat "$skip_file")] out=[$out]"
   fi
   rm -f -- "$n/lint.ran" "$n/build.ran"
+  rm -rf -- "$n/node_modules"; : > "$skip_file"
+  rc=0; out="$(PREFLIGHT_SKIP_FILE="$skip_file" bash scripts/local_test_node.sh --quick --dir "$n" 2>&1)" || rc=$?
+  if [[ $rc -eq 3 && ! -f "$n/lint.ran" && "$(cat "$skip_file")" == *"no node_modules"* ]]; then
+    note "node --quick without node_modules: a SKIP, not a failed lint"
+  else
+    error "node --quick no node_modules: rc=$rc skip=[$(cat "$skip_file")] out=[$out]"
+  fi
+  mkdir -p "$n/node_modules"
   rc=0; out="$(bash scripts/local_test_node.sh --quick --dir "$n" 2>&1)" || rc=$?
   if [[ $rc -eq 3 && -f "$n/lint.ran" && ! -f "$n/build.ran" ]]; then
     note "node --quick: lint runs, build does not"

@@ -11,8 +11,9 @@
 # EXIT_CODES:
 #   0  Every check that ran passed.
 #   1  A check failed, or bad arguments.
-#   3  package.json declares no test script. Lint and build still run first when
-#      declared, and a failure there is exit 1. preflight reports it as SKIP.
+#   3  package.json declares no test script (lint and build still run first when
+#      declared, and a failure there is exit 1), or --quick found no node_modules.
+#      preflight reports it as SKIP.
 #   N  The failing tool's own exit code, passed through (set -e).
 # EXAMPLE:
 #   bash scripts/local_test_node.sh --quick
@@ -110,6 +111,12 @@ if [[ -z "$WORKSPACE" ]]; then
   if [[ "$has_test" == "false" && "$has_lint" == "false" && "$has_build" == "false" ]]; then
     skip_exit "package.json declares no test script; nothing to test"
   fi
+fi
+
+# --quick (what pre-push runs) installs nothing. Without node_modules, lint and
+# tests would fail on a missing tool and refuse a push that checked nothing.
+if [[ "$QUICK" == "true" && ! -d node_modules ]]; then
+  skip_exit "--quick runs against installed dependencies and there is no node_modules; run npm ci, or preflight without --quick"
 fi
 
 if [[ "$QUICK" == "false" ]]; then

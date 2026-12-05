@@ -20,7 +20,8 @@ trap 'if [[ ${BASHPID-$$} == "$$" ]]; then rm -rf "$tmp"; fi' EXIT
 
 PF="$ROOT_DIR/scripts/preflight.sh"
 # preflight refuses to run under CI by design; these are detection tests.
-run_list() { CI="" bash "$PF" --dir "$1" --list 2>/dev/null; }
+# From inside the directory: the output names stacks relative to it either way.
+run_list() { (cd -- "$1" && CI="" bash "$PF" --dir . --list 2>/dev/null); }
 
 has_pair() {
   # has_pair <output> <stack> <dir>
