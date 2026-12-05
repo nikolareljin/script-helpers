@@ -1187,7 +1187,7 @@ A directory with `manage.py` is a `django` stack (and not also a `python`
 stack). `preflight` runs `scripts/local_test_django.sh`, which runs
 `ci_django.sh`: dependency install, `manage.py migrate`,
 `makemigrations --check`, `manage.py test`, against a sqlite file. It runs on
-the host when the project has `venv/` or `.venv/`, or when `python` on `PATH`
+the host when the project or the repository root has `venv/` or `.venv/`, or when `python` on `PATH`
 accepts pip installs. Otherwise (no `python`, or a PEP 668 "externally managed"
 interpreter) and with `--docker`, it runs in the python image from
 `lib/ci_defaults.sh`; without docker the step is a `SKIP`. `--quick` on the host

@@ -10,12 +10,14 @@
 #   --docker    Always run in the python image from lib/ci_defaults.sh.
 #   -h, --help  Show this help and exit.
 #
-#   The host runs the checks when the project has a venv/ or .venv/, or when
-#   `python` on PATH accepts pip installs. Otherwise (no `python`, or a PEP 668
-#   "externally managed" interpreter) they run in the python image.
+#   The host runs the checks when the project or the repository root has a
+#   venv/ or .venv/, or when `python` on PATH accepts pip installs. Otherwise
+#   (no `python`, or a PEP 668 "externally managed" interpreter) they run in
+#   the python image.
 # EXIT_CODES:
 #   0  Every check passed.
 #   1  A check failed, or bad arguments.
+#   N  ci_django.sh's own code (2: an argument it refuses).
 #   3  Nothing could be checked: the image is needed and docker is not installed. preflight reports it as SKIP.
 # EXAMPLE:
 #   bash scripts/local_test_django.sh --dir backend
@@ -72,10 +74,11 @@ if [[ ! -f "$target/manage.py" ]]; then
   exit 1
 fi
 
-# A project venv provides `python` and accepts installs; ci_django.sh runs
+# A project venv (in the Django directory, else at the repository root, as
+# local_test_python.sh looks) provides `python` and accepts installs; ci_django.sh runs
 # `python manage.py ...`, so it goes first on PATH.
 venv=""
-for v in "$target/venv" "$target/.venv"; do
+for v in "$target/venv" "$target/.venv" "$repo_root/venv" "$repo_root/.venv"; do
   if [[ -x "$v/bin/python" ]]; then venv="$v"; break; fi
 done
 

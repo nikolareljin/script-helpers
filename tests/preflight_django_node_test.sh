@@ -134,6 +134,19 @@ else
   fi
   rm -rf -- "$d/.venv"
 
+  # A venv at the repository root counts too (local_test_python.sh looks there).
+  mkdir -p "$d/app"; mv -- "$d/manage.py" "$d/app/"
+  mkstub "$d/.venv/bin" python "$pybody"
+  mkstub "$d/.venv/bin" pip 'echo "venv-pip $*" >> "$LOG"'
+  : > "$LOG"; rc=0
+  out="$(cd "$d" && PY_MANAGED=1 PATH="$base" LOG="$LOG" "$base/bash" "$DJ" --dir app 2>&1)" || rc=$?
+  if [[ $rc -eq 0 ]] && grep -q 'manage.py test' "$LOG"; then
+    note "a repository-root .venv runs on the host"
+  else
+    error "root venv: rc=$rc log=[$(cat "$LOG")] out=[$out]"
+  fi
+  rm -rf -- "$d/.venv"; mv -- "$d/app/manage.py" "$d/"; rmdir -- "$d/app"
+
   PY_TEST_RC=1 run_dj "$tmp/host:$base"
   if [[ $rc -eq 1 ]]; then note "failing tests fail"; else error "failing tests: rc=$rc"; fi
   PY_TEST_RC=3 run_dj "$tmp/host:$base"
