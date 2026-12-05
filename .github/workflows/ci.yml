@@ -506,7 +506,9 @@ jobs:
         run: |
           umask 077
           check_rc=0
-          env -u CI -u GITHUB_ACTIONS pwsh -NoProfile -NonInteractive -Command - <<'POWERSHELL_CHECK' > "$RUNNER_TEMP/local-checks.log" 2>&1 || check_rc=$?
+          # Run as a file: read from stdin (-Command -), pwsh dropped `exit $failed`
+          # and the step passed with a failing test.
+          cat > "$RUNNER_TEMP/ps-behaviour.ps1" <<'POWERSHELL_CHECK'
           $failed = 0
           Get-ChildItem -Path ps/tests -Filter *_test.ps1 | ForEach-Object {
             Write-Host "== $($_.Name)"
@@ -515,7 +517,8 @@ jobs:
           }
           exit $failed
           POWERSHELL_CHECK
-          rm -f "$RUNNER_TEMP/local-checks.log"
+          env -u CI -u GITHUB_ACTIONS pwsh -NoProfile -NonInteractive -File "$RUNNER_TEMP/ps-behaviour.ps1" > "$RUNNER_TEMP/local-checks.log" 2>&1 || check_rc=$?
+          rm -f "$RUNNER_TEMP/local-checks.log" "$RUNNER_TEMP/ps-behaviour.ps1"
           if [[ "$check_rc" -ne 0 ]]; then
             source scripts/security_notice.sh
             security_notice Security
