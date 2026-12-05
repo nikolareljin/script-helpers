@@ -153,10 +153,13 @@ mkdir -p "$sib/admin" "$sib/api" "$sib/dashboard"
 : > "$sib/api/requirements.txt"
 : > "$sib/dashboard/package.json"
 out="$(run_list "$sib")"
-for d in . admin api; do
+for d in . api; do
   if has_pair "$out" python "$d"; then note "siblings: python $d detected"
   else error "siblings: python $d missing from [$out]"; fi
 done
+# admin/ has manage.py: a django project, checked as django rather than python.
+if has_pair "$out" django admin && ! has_pair "$out" python admin; then note "siblings: django admin detected"
+else error "siblings: want django admin and no python admin in [$out]"; fi
 if has_pair "$out" node dashboard; then note "siblings: node dashboard detected"
 else error "siblings: node dashboard missing from [$out]"; fi
 
