@@ -16,6 +16,35 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Windows and PowerShell jobs skip on a docs-only pull request. A job-level
+  # if, not a trigger path filter: a skipped job reports, a job that never
+  # starts leaves its check pending. Push and dispatch always run everything.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.docs.outputs.docs_only }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 @ 2026-09-19
+        with:
+          persist-credentials: false
+          # The merge commit and its first parent (the base), for the diff.
+          fetch-depth: 2
+
+      - name: Docs-only change?
+        id: docs
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT" == pull_request ]]; then
+            docs_only="$(bash scripts/ci_docs_only.sh --base HEAD^1 --head HEAD)"
+          else
+            docs_only=false
+          fi
+          echo "docs_only=$docs_only"
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+
   lint-and-examples:
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -24,22 +53,44 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 @ 2026-09-19
         with:
           persist-credentials: false
+          # The merge commit and its first parent (the base), for the diff.
+          fetch-depth: 2
+
+      # A pull request that touches only docs/**, site/** or *.md (not
+      # CHANGELOG.md) skips the shell steps. This job is a required check, so
+      # it always runs and reports; it classifies on its own rather than
+      # needing the changes job, which could fail and skip it.
+      - name: Docs-only change?
+        id: docs
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT" == pull_request ]]; then
+            docs_only="$(bash scripts/ci_docs_only.sh --base HEAD^1 --head HEAD)"
+          else
+            docs_only=false
+          fi
+          echo "docs_only=$docs_only"
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
 
       - name: Refuse tracked scanner output
         run: bash scripts/check_scan_output.sh --tree HEAD
 
       - name: Install tools
+        if: steps.docs.outputs.docs_only != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y shellcheck git-filter-repo
 
       - name: Environment info
+        if: steps.docs.outputs.docs_only != 'true'
         run: |
           bash --version
           printf "\nmake: "; make --version | head -n1 || true
           printf "\nshellcheck: "; shellcheck --version | head -n1 || true
 
       - name: Lint shell scripts (ShellCheck)
+        if: steps.docs.outputs.docs_only != 'true'
         run: |
           set -euo pipefail
           make lint-shell
@@ -55,11 +106,13 @@ jobs:
           make lint-workflows
 
       - name: Run non-interactive examples
+        if: steps.docs.outputs.docs_only != 'true'
         run: |
           make examples
 
       # The unit test stubs curl; this checks the pinned SHA-256 against the real release.
       - name: Pinned foxguard downloads, matches its SHA-256 and runs
+        if: steps.docs.outputs.docs_only != 'true'
         shell: bash
         run: |
           umask 077
@@ -76,6 +129,7 @@ jobs:
           fi
 
       - name: Run test suite
+        if: steps.docs.outputs.docs_only != 'true'
         run: |
           umask 077
           check_rc=0
@@ -110,6 +164,8 @@ jobs:
   # Windows jobs are split so each long Git Bash step runs on its own runner:
   # process spawns are slow there, and one job ran close to its 40-minute limit.
   windows-ollama-endpoint:
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -153,6 +209,8 @@ jobs:
         run: bash scripts/ollama_models.sh class
 
   windows-scan-output:
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -196,6 +254,8 @@ jobs:
   # The Claude hook and its setup on Windows: Git Bash runs them, as Claude
   # Code does there. setup-hooks.ps1 is the native entry and must find it.
   windows-security-hooks:
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -262,6 +322,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
   windows-hooks-chain:
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -288,6 +350,8 @@ jobs:
           fi
 
   windows-security-gate:
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -313,6 +377,8 @@ jobs:
           fi
 
   windows-hook-destinations:
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -337,6 +403,8 @@ jobs:
           fi
 
   windows-hook-destinations-native:
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -372,6 +440,8 @@ jobs:
 
 
   powershell:
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     # The PowerShell companion library was never built or linted here, which is
     # how ps/scripts/tag_release.ps1 shipped with a syntax error that made it
     # impossible to load. Parsing every file catches that class of bug.
