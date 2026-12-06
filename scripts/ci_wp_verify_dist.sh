@@ -43,8 +43,8 @@
 #
 # Rules, each with a level (error, warn, off; default error):
 #   dist.forbidden  VCS/CI files, node_modules, vendor, tests, bin, scripts, docs,
-#                   build output, IDE dirs, manifests, lockfiles, linter configs,
-#                   .env at the top level.
+#                   dist, IDE dirs, manifests, lockfiles, linter configs, .env at
+#                   the top level, in any case. A block plugin's build/ is allowed.
 #   dist.dotfiles   no dotfile or dot-directory anywhere.
 #   dist.symlinks   no symlinks.
 #   dist.strays     no *.log *.bak *~ *.orig *.rej *.test.js .DS_Store Thumbs.db.
@@ -53,12 +53,13 @@
 #   dist.size       above --warn-size-kb: a warning. Above --max-size-kb: a hard
 #                   stop no level lowers.
 #   dist.pot        languages/<slug>.pot has at least --min-pot-strings strings.
-#   dist.secrets    gitleaks (--no-git, default rules) on the payload, plus
+#   dist.secrets    gitleaks (dir, default rules, archives 3 deep, binary files
+#                   through their printable strings) on the payload, plus
 #                   check_sensitive.sh --binary per file (machine identifiers, home
 #                   paths, personal terms; author emails do not block). When
 #                   gitleaks cannot run, the rule fails: credentials NOT checked.
-#                   Only file and rule are printed, never the value; in CI not even
-#                   the file (see scripts/security_notice.sh).
+#                   Only file and rule are printed, never the value; in CI one line
+#                   with neither (see scripts/security_notice.sh).
 #   dist.manifest   the manifest is written; with --dir and --zip, both list the
 #                   same files.
 #
@@ -162,7 +163,7 @@ list_paths() {
 DEFAULT_FORBIDDEN=(
   .git .github .gitlab .gitlab-ci.yml .circleci .travis.yml .gitignore .gitattributes
   .distignore .editorconfig .env '.env.*' .idea .vscode .wordpress-org .build
-  node_modules vendor tests test spec bin scripts docs dist build
+  node_modules vendor tests test spec bin scripts docs dist
   composer.json composer.lock package.json package-lock.json yarn.lock pnpm-lock.yaml
   phpunit.xml phpunit.xml.dist '.phpcs.xml*' 'phpcs.xml*' 'phpstan.neon*' 'psalm.xml*'
   '.eslintrc*' '.stylelintrc*' '.prettierrc*' 'Gruntfile.js' 'gulpfile.js'
@@ -175,6 +176,9 @@ for f in "${DEFAULT_FORBIDDEN[@]}"; do
   [[ $keep -eq 1 ]] && forbidden+=("$f")
 done
 forbidden+=("${extra_forbidden[@]+"${extra_forbidden[@]}"}")
+# Case-insensitive: Tests/ or Vendor/ ship just as well, and a case-insensitive
+# file system (macOS) makes the two the same entry.
+shopt -s nocasematch
 while IFS= read -r -d '' p; do
   for f in "${forbidden[@]}"; do
     # shellcheck disable=SC2053  # $f is a glob on purpose
@@ -183,6 +187,7 @@ while IFS= read -r -d '' p; do
     fi
   done
 done < <(list_paths "$root" -maxdepth 1)
+shopt -u nocasematch
 guards_pass dist.forbidden
 
 # ---------------------------------------------------------------- dotfiles
@@ -240,7 +245,7 @@ header_value() {
         v = substr(line, RLENGTH + 1); sub(/^[[:space:]]+/, "", v); sub(/[[:space:]].*/, "", v)
         print v; exit } }' "$1" 2>/dev/null
 }
-version_ok() { [[ "$1" =~ ^[0-9]+(\.[0-9]+){1,3}([-+][0-9A-Za-z.-]+)?$ ]]; }
+version_ok() { [[ "$1" =~ ^[0-9]+(\.[0-9]+){0,3}([-+][0-9A-Za-z.-]+)?$ ]]; }
 if [[ -n "$main_file" && -f "$root/$main_file" && -n "$readme" ]]; then
   v="$(header_value "$root/$main_file" Version)"
   t="$(header_value "$root/$readme" 'Stable tag')"
@@ -272,11 +277,8 @@ hard_stop=false
 if [[ $kb -gt $max_kb ]]; then
   hard_stop=true
   msg="$what is $kb KB, above the hard limit of $max_kb KB (--max-size-kb). No level setting lowers this limit: the run fails."
-  if [[ "$size_level" == error ]]; then
-    guards_fail dist.size "$msg"
-  else
-    echo "ERROR [dist.size] $msg (level $size_level ignored)"
-  fi
+  [[ "$size_level" == off ]] || guards_fail dist.size "$msg"
+  [[ "$size_level" == error ]] || echo "ERROR [dist.size] $msg (level $size_level ignored)"
 elif [[ $kb -gt $warn_kb ]]; then
   [[ "$size_level" == off ]] || echo "WARN [dist.size] $what is $kb KB, above --warn-size-kb $warn_kb KB (limit $max_kb KB)"
   guards_pass dist.size
@@ -304,14 +306,15 @@ fi
 # ----------------------------------------------------------------- secrets
 in_ci() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}" ]]; }
 secrets_found=false
-# secret_hit <file> <what>: in CI the file is not named either.
+# secret_hit <file> <what>: locally file and rule. In CI one line for the
+# whole run: no file, rule or count reaches a CI log.
 secret_hit() {
-  secrets_found=true
   if in_ci; then
-    guards_fail dist.secrets "$2 found in the payload (details are not printed in CI)"
+    [[ "$secrets_found" == true ]] || guards_fail dist.secrets "credentials or sensitive data found in the payload (details are not printed in CI)"
   else
     guards_fail dist.secrets "$2" "$1"
   fi
+  secrets_found=true
 }
 secrets_level="$(guards_level dist.secrets)" || exit 2
 if [[ "$secrets_level" != off ]]; then
@@ -328,30 +331,46 @@ if [[ "$secrets_level" != off ]]; then
   else
     # Our own config, so a .gitleaks.toml in the payload cannot allow itself.
     printf 'title = "script-helpers default"\n[extend]\nuseDefault = true\n' > "$tmp/gitleaks.toml"
-    mkdir "$tmp/glsrc"
-    if "$gl" dir --help >/dev/null 2>&1; then
-      glcmd=(dir "$root")
+    mkdir "$tmp/glsrc" "$tmp/bstr"
+    # gitleaks skips binary files, so their printable runs (8+ characters) are
+    # scanned as text from a mirror tree. Each copy is <name>.strings: the
+    # default rules skip paths such as *.png or *.bin by extension. Nested archives (zip, phar, tar.gz)
+    # are opened by gitleaks itself, 3 levels deep.
+    while IFS= read -r -d '' p; do
+      [[ -s "$root/$p" ]] || continue
+      grep -Iq . "$root/$p" 2>/dev/null && continue
+      mkdir -p "$tmp/bstr/$(dirname "$p")"
+      LC_ALL=C tr -c '[:print:]' '\n' < "$root/$p" | awk 'length >= 8' > "$tmp/bstr/$p.strings" || true
+    done < <(list_paths "$root" -type f)
+    if ! "$gl" dir --help 2>&1 | grep -q -- --max-archive-depth; then
+      guards_fail dist.secrets "$gl has no 'dir --max-archive-depth' (gitleaks 8.19 or newer): credentials NOT checked"
     else
-      glcmd=(detect --no-git --source "$root")
-    fi
-    rc=0
-    ( cd "$tmp/glsrc" && "$gl" "${glcmd[@]}" --config "$tmp/gitleaks.toml" --ignore-gitleaks-allow \
-        --no-banner --redact --exit-code 1 --report-format json --report-path "$tmp/gl.json" ) \
-        >"$tmp/gl.out" 2>&1 || rc=$?
-    if [[ $rc -eq 1 && -s "$tmp/gl.json" ]]; then
-      # Pairs of RuleID and File from the JSON report; the value is never read.
-      awk -v root="$root/" '
-        /"RuleID":/ { r = $0; sub(/.*"RuleID": *"/, "", r); sub(/".*/, "", r) }
-        /"File":/   { f = $0; sub(/.*"File": *"/, "", f); sub(/",? *$/, "", f)
-                      if (index(f, root) == 1) f = substr(f, length(root) + 1)
-                      print f "\t" r }' "$tmp/gl.json" | LC_ALL=C sort -u > "$tmp/gl.hits"
-      if [[ -s "$tmp/gl.hits" ]]; then
-        while IFS=$'\t' read -r f r; do secret_hit "$f" "credential (gitleaks rule $r)"; done < "$tmp/gl.hits"
-      else
-        guards_fail dist.secrets "gitleaks reported findings that could not be read: credentials NOT checked"
-      fi
-    elif [[ $rc -ne 0 ]]; then
-      guards_fail dist.secrets "gitleaks failed (exit $rc): credentials NOT checked"
+      # scan_dir <dir> <prefix-to-strip> <suffix>: one gitleaks run, hits reported.
+      scan_dir() {
+        local src="$1" strip="$2" suffix="$3" rc=0 f r
+        rm -f "$tmp/gl.json"
+        ( cd "$tmp/glsrc" && "$gl" dir "$src" --max-archive-depth 3 --config "$tmp/gitleaks.toml" \
+            --ignore-gitleaks-allow --no-banner --redact --exit-code 1 --report-format json \
+            --report-path "$tmp/gl.json" ) >"$tmp/gl.out" 2>&1 || rc=$?
+        if [[ $rc -eq 1 && -s "$tmp/gl.json" ]]; then
+          # Pairs of RuleID and File from the JSON report; the value is never read.
+          awk -v root="$strip/" -v mirror="$([[ -n "$suffix" ]] && echo 1)" '
+            /"RuleID":/ { r = $0; sub(/.*"RuleID": *"/, "", r); sub(/".*/, "", r) }
+            /"File":/   { f = $0; sub(/.*"File": *"/, "", f); sub(/",? *$/, "", f)
+                          if (index(f, root) == 1) f = substr(f, length(root) + 1)
+                          if (mirror) sub(/\.strings$/, "", f)
+                          print f "\t" r }' "$tmp/gl.json" | LC_ALL=C sort -u > "$tmp/gl.hits"
+          if [[ -s "$tmp/gl.hits" ]]; then
+            while IFS=$'\t' read -r f r; do secret_hit "$f" "credential$suffix (gitleaks rule $r)"; done < "$tmp/gl.hits"
+          else
+            guards_fail dist.secrets "gitleaks reported findings that could not be read: credentials NOT checked"
+          fi
+        elif [[ $rc -ne 0 ]]; then
+          guards_fail dist.secrets "gitleaks failed (exit $rc): credentials NOT checked"
+        fi
+      }
+      scan_dir "$root" "$root" ""
+      [[ -z "$(ls -A "$tmp/bstr")" ]] || scan_dir "$tmp/bstr" "$tmp/bstr" " in a binary file's strings"
     fi
   fi
   # Machine identifiers, home paths and personal terms, file by file.

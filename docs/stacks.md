@@ -79,15 +79,15 @@ scripts/ci_wp_verify_dist.sh --dir build/my-plugin --allow-entry vendor --min-po
 
 | Rule | Fails on |
 |---|---|
-| `dist.forbidden` | VCS and CI files, `node_modules`, `vendor`, `tests`, `bin`, `scripts`, `docs`, `build`, `dist`, IDE dirs, manifests, lockfiles, linter configs, `.env` at the top level. `--allow-entry vendor` removes a default, `--extra-forbidden <glob>` adds one. |
-| `dist.dotfiles` | a dotfile or dot-directory anywhere (a directory is reported once). |
+| `dist.forbidden` | VCS and CI files, `node_modules`, `vendor`, `tests`, `bin`, `scripts`, `docs`, `dist`, IDE dirs, manifests, lockfiles, linter configs, `.env` at the top level, in any case. A block plugin's `build/` is allowed. `--allow-entry vendor` removes a default, `--extra-forbidden <glob>` adds one. |
+| `dist.dotfiles` | a dotfile or dot-directory anywhere, `vendor/` included (a directory is reported once). |
 | `dist.symlinks` | a symlink. |
 | `dist.strays` | `*.log *.bak *~ *.orig *.rej *.test.js .DS_Store Thumbs.db`. |
 | `dist.required` | no main file (`<slug>.php`, `--main-file`, or a root PHP file with `Plugin Name:`), no `readme.txt` (any case), a missing `--required` path. |
 | `dist.version` | main file `Version:` differs from readme `Stable tag:`; `trunk` only with `--allow-trunk`. |
 | `dist.size` | above `--max-size-kb` (default 10240). Above `--warn-size-kb` (default 5120) it only warns. |
 | `dist.pot` | `languages/<slug>.pot` missing or under `--min-pot-strings` strings (off at 0, the default). |
-| `dist.secrets` | a gitleaks finding (`--no-git`, default rules, a `.gitleaks.toml` in the payload is ignored), or a `check_sensitive.sh --binary` hit (machine identifiers, home paths, personal terms; author emails do not block). |
+| `dist.secrets` | a gitleaks finding (`dir`, default rules, a `.gitleaks.toml` in the payload is ignored), including the printable strings of binary files and archives nested up to 3 deep (`--max-archive-depth 3`, gitleaks 8.19 or newer), or a `check_sensitive.sh --binary` hit (machine identifiers, home paths, personal terms; author emails do not block). |
 | `dist.manifest` | the manifest cannot be written, or lies inside the payload. Default path: `<zip without .zip>.manifest.txt`; `--manifest` sets it. |
 
 - Levels come from `lib/guards.sh`: `--level`, `--rule-level id=level`, a
@@ -99,7 +99,8 @@ scripts/ci_wp_verify_dist.sh --dir build/my-plugin --allow-entry vendor --min-po
 - `dist.secrets` fails closed: no gitleaks means the rule fails with
   "credentials NOT checked". Install the pinned release with
   `scripts/ci_security.sh --install-gitleaks`. Only file and rule are printed,
-  never the value; in CI not even the file, and the run points to a local scan.
+  never the value. In CI one line says only that something was found, and the
+  run points to a local scan.
 
 Exit codes: 0 every error-level rule passed; 1 an error-level rule failed or
 the size limit was exceeded; 2 bad arguments, a missing input, or `unzip`

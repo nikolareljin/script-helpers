@@ -41,6 +41,7 @@ mkdir -p "$tmp/bin"
 cat > "$tmp/bin/gitleaks" <<'EOF'
 #!/usr/bin/env bash
 src=""; rep=""
+for a in "$@"; do [[ "$a" == --help ]] && { echo "  --max-archive-depth int"; exit 0; }; done
 while [[ $# -gt 0 ]]; do
   case "$1" in
     dir|--source) src="${2:-}"; shift 2 ;;
@@ -56,6 +57,9 @@ hits="$(grep -rl STUB_SECRET_MARKER "$src")" || { echo '[]' > "$rep"; exit 0; }
 exit 1
 EOF
 chmod +x "$tmp/bin/gitleaks"
+# An old gitleaks: no --max-archive-depth.
+printf '#!/usr/bin/env bash\necho "  --redact"\nexit 0\n' > "$tmp/bin/old-gitleaks"
+chmod +x "$tmp/bin/old-gitleaks"
 export GITLEAKS_BIN="$tmp/bin/gitleaks"
 
 copy_clean() {   # <name>: a copy of the clean fixture at $tmp/<name>/wp-plugin-clean
@@ -64,7 +68,7 @@ copy_clean() {   # <name>: a copy of the clean fixture at $tmp/<name>/wp-plugin-
   printf '%s' "$tmp/$1/wp-plugin-clean"
 }
 
-make_zip() {     # <zip> <dir>: zip <dir> as one top-level directory, symlinks kept
+make_zip() {     # <zip> <path>: zip a directory (as one top-level entry) or a file
   local z="$1" d="$2"
   rm -f "$z"
   if command -v zip >/dev/null 2>&1; then
@@ -75,6 +79,8 @@ import os, sys, zipfile
 z, d = sys.argv[1], sys.argv[2]
 base = os.path.dirname(d)
 with zipfile.ZipFile(z, "w") as zf:
+    if os.path.isfile(d):
+        zf.write(d, os.path.basename(d))
     for root, dirs, files in os.walk(d):
         for n in files:
             p = os.path.join(root, n)
@@ -116,11 +122,15 @@ else
   error "no manifest next to the zip"
 fi
 
-# A real plugin as it ships: vendor/ allowed, uppercase README.txt, a path
-# with spaces, an empty directory, no .distignore.
+# A real plugin as it ships: vendor/ allowed, a block plugin's build/,
+# uppercase README.txt, a path with spaces, an empty directory, no
+# .distignore, a one-number version.
 d="$(copy_clean real)"
-mkdir -p "$d/vendor/acme/lib" "$d/assets/img/empty dir" "$d/assets/my fonts"
+mkdir -p "$d/vendor/acme/lib" "$d/assets/img/empty dir" "$d/assets/my fonts" "$d/build"
 printf '<?php\n' > "$d/vendor/acme/lib/autoload.php"
+printf 'x\n' > "$d/build/index.js"
+sed 's/^ \* Version: .*/ * Version: 2/' "$CLEAN/wp-plugin-clean.php" > "$d/wp-plugin-clean.php"
+sed 's/^Stable tag: .*/Stable tag: 2/' "$CLEAN/readme.txt" > "$d/readme.txt"
 printf 'x\n' > "$d/assets/my fonts/font file.woff2"
 mv "$d/readme.txt" "$d/README.txt"
 run --dir "$d" --allow-entry vendor
@@ -134,6 +144,10 @@ mkdir -p "$d/vendor" "$d/node_modules/x"; : > "$d/composer.lock"
 run --dir "$d"
 expect 1 'ERROR \[dist.forbidden\] vendor: ' "dist.forbidden: vendor/"
 expect 1 'ERROR \[dist.forbidden\] composer.lock: ' "dist.forbidden: a lockfile"
+mkdir -p "$d/Tests"
+run --dir "$d"
+expect 1 'ERROR \[dist.forbidden\] Tests: forbidden top-level entry \(tests\)' "dist.forbidden: case-insensitive"
+rmdir "$d/Tests"
 run --dir "$d" --extra-forbidden 'notes*' --allow-entry vendor --allow-entry node_modules --allow-entry composer.lock
 expect 0 'dist.forbidden +error +pass' "dist.forbidden: --allow-entry removes defaults"
 : > "$d/notes.md"
@@ -213,6 +227,7 @@ run --dir "$d" --max-size-kb 2 --warn-size-kb 1 --rule-level dist.size=off
 expect 1 'level off ignored' "dist.size: --rule-level dist.size=off does not lower the limit"
 run --dir "$d" --max-size-kb 2 --warn-size-kb 1 --rule-level dist.size=warn
 expect 1 'FAIL: dist.size hard limit' "dist.size: --rule-level dist.size=warn does not lower the limit"
+expect 1 'dist.size +warn +fail' "dist.size: the summary shows the failure at warn"
 printf 'rules:\n  dist.size: off\n' > "$tmp/.wp-guards.yml"
 run --dir "$d" --max-size-kb 2 --warn-size-kb 1
 expect 1 'FAIL: dist.size hard limit' "dist.size: .wp-guards.yml off does not lower the limit"
@@ -236,13 +251,21 @@ printf '<?php // STUB_SECRET_MARKER\n' > "$d/includes/leak file.php"
 run --dir "$d"
 expect 1 'ERROR \[dist.secrets\] includes/leak file.php: credential \(gitleaks rule stub-rule\)' "dist.secrets: a gitleaks finding names file and rule"
 GITHUB_ACTIONS=true run --dir "$d"
-expect 1 '::error title=dist.secrets::credential \(gitleaks rule stub-rule\) found in the payload \(details are not printed in CI\)' "dist.secrets: CI output names no file"
-refute 'leak file' "dist.secrets: CI output has no file name"
+expect 1 '::error title=dist.secrets::credentials or sensitive data found in the payload \(details are not printed in CI\)' "dist.secrets: CI output names no file"
+refute 'leak file|stub-rule' "dist.secrets: CI output has no file or rule"
+if [[ "$(grep -c 'title=dist.secrets' <<<"$out")" -eq 1 ]]; then note "ok: dist.secrets: one CI line, no count"; else error "dist.secrets: more than one CI line: $out"; fi
 expect 1 'Leak-Lock' "dist.secrets: CI output points to the local scan"
 GITLEAKS_BIN="$tmp/bin/not-there" run --dir "$CLEAN"
 expect 1 'ERROR \[dist.secrets\] gitleaks is not available: credentials NOT checked' "dist.secrets: no gitleaks fails closed"
 GITLEAKS_BIN="$tmp/bin/not-there" run --dir "$CLEAN" --rule-level dist.secrets=off
 expect 0 'dist.secrets +off +off' "dist.secrets: off skips gitleaks"
+
+d="$(copy_clean binary)"
+{ printf '\211PNG\r\n\032\n\000\001\002'; printf 'STUB_SECRET_MARKER'; printf '\000\377\376'; } > "$d/assets/logo.png"
+run --dir "$d"
+expect 1 'ERROR \[dist.secrets\] assets/logo.png: credential in a binary file.s strings \(gitleaks rule stub-rule\)' "dist.secrets: a binary file's strings are scanned"
+GITLEAKS_BIN="$tmp/bin/old-gitleaks" run --dir "$CLEAN"
+expect 1 "no 'dir --max-archive-depth'.*credentials NOT checked" "dist.secrets: a gitleaks without archive scanning fails closed"
 
 d="$(copy_clean homepath)"
 printf '<?php // built in %s\n' "/ho""me/alice/src/plugin" > "$d/includes/built.php"
@@ -258,6 +281,18 @@ if command -v gitleaks >/dev/null 2>&1; then
   GITLEAKS_BIN="$(command -v gitleaks)" run --dir "$d"
   expect 1 'ERROR \[dist.secrets\] includes/aws.php: credential \(gitleaks rule ' "dist.secrets: real gitleaks finds a key"
   refute "$key" "dist.secrets: the key is not printed"
+  d="$(copy_clean realnested)"
+  mkdir -p "$tmp/realnested/inner"
+  printf '<?php\n$aws_access_key_id = "%s";\n' "$key" > "$tmp/realnested/inner/conf.php"
+  make_zip "$tmp/realnested/lib.zip" "$tmp/realnested/inner"
+  make_zip "$d/assets/bundle.zip" "$tmp/realnested/lib.zip"
+  GITLEAKS_BIN="$(command -v gitleaks)" run --dir "$d"
+  expect 1 'ERROR \[dist.secrets\] assets/bundle.zip!.*conf.php: credential \(gitleaks rule ' "dist.secrets: a key in a zip inside a zip"
+  d="$(copy_clean realbin)"
+  { head -c 64 /dev/urandom; printf '\000aws_access_key_id = "%s"\000' "$key"; head -c 64 /dev/urandom; } > "$d/assets/data.bin"
+  GITLEAKS_BIN="$(command -v gitleaks)" run --dir "$d"
+  expect 1 "ERROR \\[dist.secrets\\] assets/data.bin: credential in a binary file.s strings" "dist.secrets: real gitleaks, a key in a binary file"
+  refute "$key" "dist.secrets: the key is not printed (binary)"
   GITLEAKS_BIN="$(command -v gitleaks)" run --dir "$CLEAN"
   expect 0 'dist.secrets +error +pass' "dist.secrets: real gitleaks passes the clean fixture"
 else
