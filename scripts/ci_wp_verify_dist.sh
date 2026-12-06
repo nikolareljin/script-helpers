@@ -114,7 +114,9 @@ done
 for n in "$max_kb" "$warn_kb" "$min_pot"; do
   [[ "$n" =~ ^[0-9]+$ ]] || die2 "not a whole number: '$n'"
 done
-max_kb=$((10#$max_kb)); warn_kb=$((10#$warn_kb)); min_pot=$((10#$min_pot))
+# Leading zeros dropped, so 010 is ten and not octal.
+dec() { local v="${1#"${1%%[!0]*}"}"; printf '%s' "${v:-0}"; }
+max_kb="$(dec "$max_kb")"; warn_kb="$(dec "$warn_kb")"; min_pot="$(dec "$min_pot")"
 [[ $max_kb -gt 0 ]] || die2 "--max-size-kb must be above 0"
 if [[ $max_kb -gt 25600 && "$allow_oversize" != true ]]; then
   die2 "--max-size-kb $max_kb is above 25600: pass --allow-oversize to allow it"
@@ -348,7 +350,11 @@ if [[ "$secrets_level" != off ]]; then
     while IFS= read -r -d '' p; do
       [[ -s "$root/$p" ]] || continue
       n=$((n + 1))
-      if LC_ALL=C tr -c '[:print:]' '\n' < "$root/$p" 2>/dev/null | awk 'length >= 8' > "$tmp/bstr/$n.txt"; then
+      # A fixed first line: gitleaks sniffs the start of a file, and a mirror
+      # that began with "%PDF-1.7" or another magic would be skipped as binary.
+      if { echo "printable strings of a payload file"
+           LC_ALL=C tr -c '[:print:]' '\n' < "$root/$p" 2>/dev/null | awk 'length >= 8'
+         } > "$tmp/bstr/$n.txt"; then
         printf '%s\t%s\n' "$n" "$p" >> "$tmp/bstr.map"
       else
         rm -f "$tmp/bstr/$n.txt"
@@ -422,7 +428,7 @@ list_paths "$root" -type f | tr '\0' '\n' > "$tmp/manifest"
 if [[ -n "$manifest" ]]; then
   case "$(cd "$(dirname "$manifest")" 2>/dev/null && pwd)/" in
     "$root"/*) guards_fail dist.manifest "manifest path is inside the payload" "$manifest" ;;
-    *) if cp "$tmp/manifest" "$manifest" 2>/dev/null; then
+    *) if cat "$tmp/manifest" 2>/dev/null > "$manifest"; then
          echo "Manifest: $manifest ($(wc -l < "$tmp/manifest" | tr -d ' ') files)"
        else
          guards_fail dist.manifest "could not write the manifest" "$manifest"

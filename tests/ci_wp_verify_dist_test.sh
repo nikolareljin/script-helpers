@@ -62,15 +62,15 @@ printf '#!/usr/bin/env bash\necho "  --redact"\nexit 0\n' > "$tmp/bin/old-gitlea
 chmod +x "$tmp/bin/old-gitleaks"
 export GITLEAKS_BIN="$tmp/bin/gitleaks"
 
-copy_clean() {   # <name>: a copy of the clean fixture at $tmp/<name>/wp-plugin-clean
-  rm -rf "${tmp:?}/${1:?}"; mkdir -p "$tmp/$1"
-  cp -R "$CLEAN" "$tmp/$1/wp-plugin-clean"
-  printf '%s' "$tmp/$1/wp-plugin-clean"
+copy_clean() {   # a copy of the clean fixture at <new dir>/wp-plugin-clean
+  local c
+  c="$(mktemp -d "$tmp/case.XXXXXX")" || return 1
+  cp -R "$CLEAN" "$c/wp-plugin-clean"
+  printf '%s' "$c/wp-plugin-clean"
 }
 
 make_zip() {     # <zip> <path>: zip a directory (as one top-level entry) or a file
   local z="$1" d="$2"
-  rm -f "$z"
   if command -v zip >/dev/null 2>&1; then
     ( cd "$(dirname "$d")" && zip -qry "$z" "$(basename "$d")" )
   else
@@ -90,7 +90,7 @@ EOF
 }
 
 # run <args...>: sets out and rc.
-run() { out="$(bash "$SCRIPT" "$@" 2>&1)"; rc=$?; }
+run() { out="$("$SCRIPT" "$@" 2>&1)"; rc=$?; }
 
 expect() {       # <rc> <grep -E pattern> <label>
   if [[ "$rc" -eq "$1" ]] && grep -Eq -- "$2" <<<"$out"; then
@@ -111,12 +111,12 @@ run --dir "$CLEAN" --min-pot-strings 1
 expect 0 'dist.secrets +error +pass' "the clean fixture passes"
 refute 'ERROR|WARN' "the clean fixture reports nothing"
 
-d="$(copy_clean zipped)"
-make_zip "$tmp/zipped/wp-plugin-clean-1.2.3.zip" "$d"
-run --zip "$tmp/zipped/wp-plugin-clean-1.2.3.zip"
+d="$(copy_clean)"; c="$(dirname "$d")"
+make_zip "$c/wp-plugin-clean-1.2.3.zip" "$d"
+run --zip "$c/wp-plugin-clean-1.2.3.zip"
 expect 0 'slug: wp-plugin-clean' "a clean zip passes, slug from its top-level directory"
-if [[ -f "$tmp/zipped/wp-plugin-clean-1.2.3.manifest.txt" ]] \
-   && grep -qx 'includes/class-clean.php' "$tmp/zipped/wp-plugin-clean-1.2.3.manifest.txt"; then
+if [[ -f "$c/wp-plugin-clean-1.2.3.manifest.txt" ]] \
+   && grep -qx 'includes/class-clean.php' "$c/wp-plugin-clean-1.2.3.manifest.txt"; then
   note "ok: the manifest is written next to the zip"
 else
   error "no manifest next to the zip"
@@ -125,7 +125,7 @@ fi
 # A real plugin as it ships: vendor/ allowed, a block plugin's build/,
 # uppercase README.txt, a path with spaces, an empty directory, no
 # .distignore, a one-number version.
-d="$(copy_clean real)"
+d="$(copy_clean)"
 mkdir -p "$d/vendor/acme/lib" "$d/assets/img/empty dir" "$d/assets/my fonts" "$d/build"
 printf '<?php\n' > "$d/vendor/acme/lib/autoload.php"
 printf 'x\n' > "$d/build/index.js"
@@ -139,7 +139,7 @@ expect 0 'dist.required +error +pass' "vendor/ allowed, README.txt, spaces and e
 # ---------------------------------------------------------------------------
 # 2. One failing case per rule.
 # ---------------------------------------------------------------------------
-d="$(copy_clean forbidden)"
+d="$(copy_clean)"
 mkdir -p "$d/vendor" "$d/node_modules/x"; : > "$d/composer.lock"
 run --dir "$d"
 expect 1 'ERROR \[dist.forbidden\] vendor: ' "dist.forbidden: vendor/"
@@ -154,7 +154,7 @@ expect 0 'dist.forbidden +error +pass' "dist.forbidden: --allow-entry removes de
 run --dir "$d" --extra-forbidden 'notes*' --allow-entry vendor --allow-entry node_modules --allow-entry composer.lock
 expect 1 'ERROR \[dist.forbidden\] notes.md: forbidden top-level entry \(notes\*\)' "dist.forbidden: --extra-forbidden glob"
 
-d="$(copy_clean dotfiles)"
+d="$(copy_clean)"
 mkdir -p "$d/assets/css/.cache/deep"; : > "$d/assets/css/.cache/deep/a"; : > "$d/assets/.keep"
 run --dir "$d"
 expect 1 'ERROR \[dist.dotfiles\] assets/.keep: ' "dist.dotfiles: a nested dotfile"
@@ -165,31 +165,31 @@ expect 0 'WARN \[dist.dotfiles\]' "--level warn reports without failing"
 run --dir "$d" --rule-level dist.dotfiles=off
 expect 0 'dist.dotfiles +off +off' "--rule-level off silences a rule"
 
-d="$(copy_clean symlinks)"
+d="$(copy_clean)"; c="$(dirname "$d")"
 ln -s includes/class-clean.php "$d/link.php"
 run --dir "$d"
 expect 1 'ERROR \[dist.symlinks\] link.php: ' "dist.symlinks"
-make_zip "$tmp/symlinks/s.zip" "$d"
-run --zip "$tmp/symlinks/s.zip"
+make_zip "$c/s.zip" "$d"
+run --zip "$c/s.zip"
 expect 1 'ERROR \[dist.symlinks\] link.php: ' "dist.symlinks: a symlink inside a zip"
 
-d="$(copy_clean strays)"
+d="$(copy_clean)"
 : > "$d/debug.log"; : > "$d/includes/class-clean.php.orig"; : > "$d/assets/x.test.js"
 run --dir "$d"
 expect 1 'ERROR \[dist.strays\] debug.log: ' "dist.strays: *.log"
 expect 1 'ERROR \[dist.strays\] includes/class-clean.php.orig: ' "dist.strays: nested *.orig"
 
-d="$(copy_clean required)"
+d="$(copy_clean)"
 rm "$d/readme.txt"
 run --dir "$d" --required 'includes/missing file.php'
 expect 1 'ERROR \[dist.required\] readme.txt missing' "dist.required: readme.txt"
 expect 1 'ERROR \[dist.required\] includes/missing file.php: required file missing' "dist.required: --required path"
-d="$(copy_clean nomain)"
+d="$(copy_clean)"
 rm "$d/wp-plugin-clean.php"
 run --dir "$d"
 expect 1 'ERROR \[dist.required\] main plugin file missing' "dist.required: main file"
 
-d="$(copy_clean version)"
+d="$(copy_clean)"
 sed 's/^Stable tag: .*/Stable tag: 1.2.4/' "$CLEAN/readme.txt" > "$d/readme.txt"
 run --dir "$d"
 expect 1 'ERROR \[dist.version\] readme.txt: Stable tag: 1.2.4 does not match Version: 1.2.3' "dist.version: mismatch"
@@ -199,25 +199,25 @@ expect 1 'Stable tag: trunk \(pass --allow-trunk' "dist.version: trunk refused b
 run --dir "$d" --allow-trunk
 expect 0 'dist.version +error +pass' "dist.version: --allow-trunk"
 
-d="$(copy_clean pot)"
+d="$(copy_clean)"
 run --dir "$d" --min-pot-strings 2
 expect 1 'ERROR \[dist.pot\] languages/wp-plugin-clean.pot: 1 strings, fewer than --min-pot-strings 2' "dist.pot: too few strings"
 rm "$d/languages/wp-plugin-clean.pot"
 run --dir "$d" --min-pot-strings 1
 expect 1 'ERROR \[dist.pot\] languages/wp-plugin-clean.pot: translation template missing' "dist.pot: missing template"
 
-d="$(copy_clean manifest)"
+d="$(copy_clean)"; c="$(dirname "$d")"
 run --dir "$d" --manifest "$d/manifest.txt"
 expect 1 'ERROR \[dist.manifest\] .*manifest path is inside the payload' "dist.manifest: a manifest inside the payload"
-make_zip "$tmp/manifest/m.zip" "$d"
+make_zip "$c/m.zip" "$d"
 : > "$d/includes/extra.php"
-run --dir "$d" --zip "$tmp/manifest/m.zip"
+run --dir "$d" --zip "$c/m.zip"
 expect 1 'ERROR \[dist.manifest\] includes/extra.php: in --dir, not in the zip' "dist.manifest: --dir and --zip differ"
 
 # ---------------------------------------------------------------------------
 # 3. dist.size: a hard stop no level lowers.
 # ---------------------------------------------------------------------------
-d="$(copy_clean size)"
+d="$(copy_clean)"
 dd if=/dev/zero of="$d/assets/blob.bin" bs=1024 count=3 2>/dev/null
 run --dir "$d" --max-size-kb 2 --warn-size-kb 1
 expect 1 'ERROR \[dist.size\] payload is [0-9]+ KB, above the hard limit of 2 KB' "dist.size: above the limit fails"
@@ -240,13 +240,15 @@ run --dir "$d" --max-size-kb 30000
 expect 2 'above 25600: pass --allow-oversize' "dist.size: above 25600 needs --allow-oversize"
 run --dir "$d" --max-size-kb 30000 --allow-oversize
 expect 0 'dist.size +error +pass' "dist.size: --allow-oversize"
+run --dir "$d" --max-size-kb 010 --warn-size-kb 002
+expect 0 'WARN \[dist.size\] .*above --warn-size-kb 2 KB \(limit 10 KB\)' "dist.size: leading zeros are decimal"
 run --dir "$d" --max-size-kb 10 --warn-size-kb 20
 expect 2 'is above --max-size-kb' "dist.size: a warning above the limit is refused"
 
 # ---------------------------------------------------------------------------
 # 4. dist.secrets: file and rule only, never the value; fail closed.
 # ---------------------------------------------------------------------------
-d="$(copy_clean secrets)"
+d="$(copy_clean)"; secrets_d="$d"
 printf '<?php // STUB_SECRET_MARKER\n' > "$d/includes/leak file.php"
 run --dir "$d"
 expect 1 'ERROR \[dist.secrets\] includes/leak file.php: credential \(gitleaks rule stub-rule\)' "dist.secrets: a gitleaks finding names file and rule"
@@ -260,17 +262,17 @@ expect 1 'ERROR \[dist.secrets\] gitleaks is not available: credentials NOT chec
 GITLEAKS_BIN="$tmp/bin/not-there" run --dir "$CLEAN" --rule-level dist.secrets=off
 expect 0 'dist.secrets +off +off' "dist.secrets: off skips gitleaks"
 
-d="$(copy_clean binary)"
+d="$(copy_clean)"
 { printf '\211PNG\r\n\032\n\000\001\002'; printf 'STUB_SECRET_MARKER'; printf '\000\377\376'; } > "$d/assets/logo.png"
 run --dir "$d"
 expect 1 'ERROR \[dist.secrets\] assets/logo.png: credential \(gitleaks rule stub-rule\)' "dist.secrets: a binary file's strings are scanned"
-if [[ "$(grep -c 'leak file.php' <<<"$(GITLEAKS_BIN="$GITLEAKS_BIN" bash "$SCRIPT" --dir "$tmp/secrets/wp-plugin-clean" 2>&1)")" -eq 1 ]]; then
+if [[ "$(grep -c 'leak file.php' <<<"$(GITLEAKS_BIN="$GITLEAKS_BIN" bash "$SCRIPT" --dir "$secrets_d" 2>&1)")" -eq 1 ]]; then
   note "ok: dist.secrets: a hit in both scans is reported once"
 else
   error "dist.secrets: a text file hit is not deduplicated"
 fi
 if [[ "$(id -u)" -ne 0 ]]; then
-  d="$(copy_clean unreadable)"
+  d="$(copy_clean)"
   printf 'x\n' > "$d/assets/locked.css"; chmod 000 "$d/assets/locked.css"
   run --dir "$d" --rule-level dist.manifest=off
   chmod 644 "$d/assets/locked.css"
@@ -281,7 +283,7 @@ fi
 GITLEAKS_BIN="$tmp/bin/old-gitleaks" run --dir "$CLEAN"
 expect 1 "no 'dir --max-archive-depth'.*credentials NOT checked" "dist.secrets: a gitleaks without archive scanning fails closed"
 
-d="$(copy_clean homepath)"
+d="$(copy_clean)"
 printf '<?php // built in %s\n' "/ho""me/alice/src/plugin" > "$d/includes/built.php"
 run --dir "$d"
 expect 1 'ERROR \[dist.secrets\] includes/built.php: sensitive data' "dist.secrets: a home path"
@@ -289,25 +291,29 @@ refute 'alice' "dist.secrets: the value is not printed"
 
 # The real gitleaks, when this machine has it.
 if command -v gitleaks >/dev/null 2>&1; then
-  d="$(copy_clean realgl)"
+  d="$(copy_clean)"
   key="AK""IA""QZ7RW4M2XK5TBN3L"
   printf '<?php\n$aws_access_key_id = "%s";\n' "$key" > "$d/includes/aws.php"
   GITLEAKS_BIN="$(command -v gitleaks)" run --dir "$d"
   expect 1 'ERROR \[dist.secrets\] includes/aws.php: credential \(gitleaks rule ' "dist.secrets: real gitleaks finds a key"
   refute "$key" "dist.secrets: the key is not printed"
-  d="$(copy_clean realnested)"
-  mkdir -p "$tmp/realnested/inner"
-  printf '<?php\n$aws_access_key_id = "%s";\n' "$key" > "$tmp/realnested/inner/conf.php"
-  make_zip "$tmp/realnested/lib.zip" "$tmp/realnested/inner"
-  make_zip "$d/assets/bundle.zip" "$tmp/realnested/lib.zip"
+  d="$(copy_clean)"; c="$(dirname "$d")"
+  mkdir -p "$c/inner"
+  printf '<?php\n$aws_access_key_id = "%s";\n' "$key" > "$c/inner/conf.php"
+  make_zip "$c/lib.zip" "$c/inner"
+  make_zip "$d/assets/bundle.zip" "$c/lib.zip"
   GITLEAKS_BIN="$(command -v gitleaks)" run --dir "$d"
   expect 1 'ERROR \[dist.secrets\] assets/bundle.zip!.*conf.php: credential \(gitleaks rule ' "dist.secrets: a key in a zip inside a zip"
-  d="$(copy_clean realbin)"
+  d="$(copy_clean)"
   { head -c 64 /dev/urandom; printf '\000aws_access_key_id = "%s"\000' "$key"; head -c 64 /dev/urandom; } > "$d/assets/data.bin"
   GITLEAKS_BIN="$(command -v gitleaks)" run --dir "$d"
   expect 1 "ERROR \\[dist.secrets\\] assets/data.bin: credential \\(gitleaks rule " "dist.secrets: real gitleaks, a key in a binary file"
   refute "$key" "dist.secrets: the key is not printed (binary)"
-  d="$(copy_clean realskip)"
+  d="$(copy_clean)"
+  { printf '%%PDF-1.7\n%%\342\343\317\323\n'; head -c 64 /dev/urandom; printf '\naws_access_key_id = "%s"\n' "$key"; } > "$d/assets/guide.pdf"
+  GITLEAKS_BIN="$(command -v gitleaks)" run --dir "$d"
+  expect 1 'ERROR \[dist.secrets\] assets/guide.pdf: credential' "dist.secrets: a key in a file starting %PDF-1.7"
+  d="$(copy_clean)"
   mkdir -p "$d/assets/js"
   printf 'var c={aws_access_key_id:"%s"};\n' "$key" > "$d/assets/js/app.min.js"
   printf '<svg><desc>aws_access_key_id = "%s"</desc></svg>\n' "$key" > "$d/assets/icon.svg"
