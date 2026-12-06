@@ -1,0 +1,287 @@
+#!/usr/bin/env bash
+# SCRIPT: ci_wp_verify_dist_test.sh
+# DESCRIPTION: Tests every rule of scripts/ci_wp_verify_dist.sh against the clean fixture and broken copies of it.
+# USAGE: bash tests/ci_wp_verify_dist_test.sh
+# PARAMETERS: No required parameters.
+# EXAMPLE: bash tests/ci_wp_verify_dist_test.sh
+# ----------------------------------------------------
+#
+# tests/fixtures/wp-plugin-clean must pass. Each failing case is a copy of it
+# with one thing broken, made here: dotfiles, symlinks and secret-like values
+# are not committed, so the repository's own gates never see them. The
+# secret-like value is assembled at run time for the same reason.
+set -uo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR" || exit 1
+
+SCRIPT="$ROOT_DIR/scripts/ci_wp_verify_dist.sh"
+CLEAN="$ROOT_DIR/tests/fixtures/wp-plugin-clean"
+failures=0
+note()  { echo "[ci_wp_verify_dist_test] $*"; }
+error() { echo "[ci_wp_verify_dist_test][ERROR] $*" >&2; failures=$((failures+1)); }
+
+if [[ ! -f "$SCRIPT" ]]; then
+  error "$SCRIPT is missing"
+  exit 1
+fi
+
+tmp="$(mktemp -d)"
+# Guarded: a subshell inherits this trap. See tests/run_bounded_test.sh.
+trap 'if [[ ${BASHPID-$$} == "$$" ]]; then rm -rf "$tmp"; fi' EXIT
+
+# The checks must not depend on the CI that runs this test, nor on a
+# .wp-guards.yml in this repository.
+unset CI GITHUB_ACTIONS GITHUB_STEP_SUMMARY WP_GUARDS_LEVEL WP_GUARDS_RULE_LEVELS
+cd "$tmp" || exit 1
+
+# A gitleaks stand-in: a finding for each file holding the marker, reported
+# the way gitleaks writes its JSON report.
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/gitleaks" <<'EOF'
+#!/usr/bin/env bash
+src=""; rep=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    dir|--source) src="${2:-}"; shift 2 ;;
+    --report-path) rep="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+[[ -n "$rep" && -d "$src" ]] || exit 0
+hits="$(grep -rl STUB_SECRET_MARKER "$src")" || { echo '[]' > "$rep"; exit 0; }
+{ echo '['
+  while IFS= read -r f; do printf '{\n "RuleID": "stub-rule",\n "Secret": "REDACTED",\n "File": "%s"\n},\n' "$f"; done <<<"$hits"
+  echo ']'; } > "$rep"
+exit 1
+EOF
+chmod +x "$tmp/bin/gitleaks"
+export GITLEAKS_BIN="$tmp/bin/gitleaks"
+
+copy_clean() {   # <name>: a copy of the clean fixture at $tmp/<name>/wp-plugin-clean
+  rm -rf "${tmp:?}/${1:?}"; mkdir -p "$tmp/$1"
+  cp -R "$CLEAN" "$tmp/$1/wp-plugin-clean"
+  printf '%s' "$tmp/$1/wp-plugin-clean"
+}
+
+make_zip() {     # <zip> <dir>: zip <dir> as one top-level directory, symlinks kept
+  local z="$1" d="$2"
+  rm -f "$z"
+  if command -v zip >/dev/null 2>&1; then
+    ( cd "$(dirname "$d")" && zip -qry "$z" "$(basename "$d")" )
+  else
+    python3 - "$z" "$d" <<'EOF'
+import os, sys, zipfile
+z, d = sys.argv[1], sys.argv[2]
+base = os.path.dirname(d)
+with zipfile.ZipFile(z, "w") as zf:
+    for root, dirs, files in os.walk(d):
+        for n in files:
+            p = os.path.join(root, n)
+            zf.write(p, os.path.relpath(p, base))
+EOF
+  fi
+}
+
+# run <args...>: sets out and rc.
+run() { out="$(bash "$SCRIPT" "$@" 2>&1)"; rc=$?; }
+
+expect() {       # <rc> <grep -E pattern> <label>
+  if [[ "$rc" -eq "$1" ]] && grep -Eq -- "$2" <<<"$out"; then
+    note "ok: $3"
+  else
+    error "$3: want exit $1 and /$2/, got exit $rc:"$'\n'"$out"
+  fi
+}
+
+refute() {       # <grep -E pattern> <label>
+  if grep -Eq -- "$1" <<<"$out"; then error "$2: unexpected /$1/ in:"$'\n'"$out"; else note "ok: $2"; fi
+}
+
+# ---------------------------------------------------------------------------
+# 1. Clean payloads pass.
+# ---------------------------------------------------------------------------
+run --dir "$CLEAN" --min-pot-strings 1
+expect 0 'dist.secrets +error +pass' "the clean fixture passes"
+refute 'ERROR|WARN' "the clean fixture reports nothing"
+
+d="$(copy_clean zipped)"
+make_zip "$tmp/zipped/wp-plugin-clean-1.2.3.zip" "$d"
+run --zip "$tmp/zipped/wp-plugin-clean-1.2.3.zip"
+expect 0 'slug: wp-plugin-clean' "a clean zip passes, slug from its top-level directory"
+if [[ -f "$tmp/zipped/wp-plugin-clean-1.2.3.manifest.txt" ]] \
+   && grep -qx 'includes/class-clean.php' "$tmp/zipped/wp-plugin-clean-1.2.3.manifest.txt"; then
+  note "ok: the manifest is written next to the zip"
+else
+  error "no manifest next to the zip"
+fi
+
+# A real plugin as it ships: vendor/ allowed, uppercase README.txt, a path
+# with spaces, an empty directory, no .distignore.
+d="$(copy_clean real)"
+mkdir -p "$d/vendor/acme/lib" "$d/assets/img/empty dir" "$d/assets/my fonts"
+printf '<?php\n' > "$d/vendor/acme/lib/autoload.php"
+printf 'x\n' > "$d/assets/my fonts/font file.woff2"
+mv "$d/readme.txt" "$d/README.txt"
+run --dir "$d" --allow-entry vendor
+expect 0 'dist.required +error +pass' "vendor/ allowed, README.txt, spaces and empty dirs pass"
+
+# ---------------------------------------------------------------------------
+# 2. One failing case per rule.
+# ---------------------------------------------------------------------------
+d="$(copy_clean forbidden)"
+mkdir -p "$d/vendor" "$d/node_modules/x"; : > "$d/composer.lock"
+run --dir "$d"
+expect 1 'ERROR \[dist.forbidden\] vendor: ' "dist.forbidden: vendor/"
+expect 1 'ERROR \[dist.forbidden\] composer.lock: ' "dist.forbidden: a lockfile"
+run --dir "$d" --extra-forbidden 'notes*' --allow-entry vendor --allow-entry node_modules --allow-entry composer.lock
+expect 0 'dist.forbidden +error +pass' "dist.forbidden: --allow-entry removes defaults"
+: > "$d/notes.md"
+run --dir "$d" --extra-forbidden 'notes*' --allow-entry vendor --allow-entry node_modules --allow-entry composer.lock
+expect 1 'ERROR \[dist.forbidden\] notes.md: forbidden top-level entry \(notes\*\)' "dist.forbidden: --extra-forbidden glob"
+
+d="$(copy_clean dotfiles)"
+mkdir -p "$d/assets/css/.cache/deep"; : > "$d/assets/css/.cache/deep/a"; : > "$d/assets/.keep"
+run --dir "$d"
+expect 1 'ERROR \[dist.dotfiles\] assets/.keep: ' "dist.dotfiles: a nested dotfile"
+expect 1 'ERROR \[dist.dotfiles\] assets/css/.cache: ' "dist.dotfiles: a nested dot-directory"
+refute 'deep/a' "dist.dotfiles: a dot-directory is reported once"
+run --dir "$d" --level warn
+expect 0 'WARN \[dist.dotfiles\]' "--level warn reports without failing"
+run --dir "$d" --rule-level dist.dotfiles=off
+expect 0 'dist.dotfiles +off +off' "--rule-level off silences a rule"
+
+d="$(copy_clean symlinks)"
+ln -s includes/class-clean.php "$d/link.php"
+run --dir "$d"
+expect 1 'ERROR \[dist.symlinks\] link.php: ' "dist.symlinks"
+make_zip "$tmp/symlinks/s.zip" "$d"
+run --zip "$tmp/symlinks/s.zip"
+expect 1 'ERROR \[dist.symlinks\] link.php: ' "dist.symlinks: a symlink inside a zip"
+
+d="$(copy_clean strays)"
+: > "$d/debug.log"; : > "$d/includes/class-clean.php.orig"; : > "$d/assets/x.test.js"
+run --dir "$d"
+expect 1 'ERROR \[dist.strays\] debug.log: ' "dist.strays: *.log"
+expect 1 'ERROR \[dist.strays\] includes/class-clean.php.orig: ' "dist.strays: nested *.orig"
+
+d="$(copy_clean required)"
+rm "$d/readme.txt"
+run --dir "$d" --required 'includes/missing file.php'
+expect 1 'ERROR \[dist.required\] readme.txt missing' "dist.required: readme.txt"
+expect 1 'ERROR \[dist.required\] includes/missing file.php: required file missing' "dist.required: --required path"
+d="$(copy_clean nomain)"
+rm "$d/wp-plugin-clean.php"
+run --dir "$d"
+expect 1 'ERROR \[dist.required\] main plugin file missing' "dist.required: main file"
+
+d="$(copy_clean version)"
+sed 's/^Stable tag: .*/Stable tag: 1.2.4/' "$CLEAN/readme.txt" > "$d/readme.txt"
+run --dir "$d"
+expect 1 'ERROR \[dist.version\] readme.txt: Stable tag: 1.2.4 does not match Version: 1.2.3' "dist.version: mismatch"
+sed 's/^Stable tag: .*/Stable tag: trunk/' "$CLEAN/readme.txt" > "$d/readme.txt"
+run --dir "$d"
+expect 1 'Stable tag: trunk \(pass --allow-trunk' "dist.version: trunk refused by default"
+run --dir "$d" --allow-trunk
+expect 0 'dist.version +error +pass' "dist.version: --allow-trunk"
+
+d="$(copy_clean pot)"
+run --dir "$d" --min-pot-strings 2
+expect 1 'ERROR \[dist.pot\] languages/wp-plugin-clean.pot: 1 strings, fewer than --min-pot-strings 2' "dist.pot: too few strings"
+rm "$d/languages/wp-plugin-clean.pot"
+run --dir "$d" --min-pot-strings 1
+expect 1 'ERROR \[dist.pot\] languages/wp-plugin-clean.pot: translation template missing' "dist.pot: missing template"
+
+d="$(copy_clean manifest)"
+run --dir "$d" --manifest "$d/manifest.txt"
+expect 1 'ERROR \[dist.manifest\] .*manifest path is inside the payload' "dist.manifest: a manifest inside the payload"
+make_zip "$tmp/manifest/m.zip" "$d"
+: > "$d/includes/extra.php"
+run --dir "$d" --zip "$tmp/manifest/m.zip"
+expect 1 'ERROR \[dist.manifest\] includes/extra.php: in --dir, not in the zip' "dist.manifest: --dir and --zip differ"
+
+# ---------------------------------------------------------------------------
+# 3. dist.size: a hard stop no level lowers.
+# ---------------------------------------------------------------------------
+d="$(copy_clean size)"
+dd if=/dev/zero of="$d/assets/blob.bin" bs=1024 count=3 2>/dev/null
+run --dir "$d" --max-size-kb 2 --warn-size-kb 1
+expect 1 'ERROR \[dist.size\] payload is [0-9]+ KB, above the hard limit of 2 KB' "dist.size: above the limit fails"
+run --dir "$d" --max-size-kb 2 --warn-size-kb 1 --level off
+expect 1 'No level setting lowers this limit' "dist.size: --level off does not lower the limit"
+run --dir "$d" --max-size-kb 2 --warn-size-kb 1 --rule-level dist.size=off
+expect 1 'level off ignored' "dist.size: --rule-level dist.size=off does not lower the limit"
+run --dir "$d" --max-size-kb 2 --warn-size-kb 1 --rule-level dist.size=warn
+expect 1 'FAIL: dist.size hard limit' "dist.size: --rule-level dist.size=warn does not lower the limit"
+printf 'rules:\n  dist.size: off\n' > "$tmp/.wp-guards.yml"
+run --dir "$d" --max-size-kb 2 --warn-size-kb 1
+expect 1 'FAIL: dist.size hard limit' "dist.size: .wp-guards.yml off does not lower the limit"
+rm -f "$tmp/.wp-guards.yml"
+WP_GUARDS_LEVEL=off run --dir "$d" --max-size-kb 2 --warn-size-kb 1
+expect 1 'FAIL: dist.size hard limit' "dist.size: WP_GUARDS_LEVEL=off does not lower the limit"
+run --dir "$d" --max-size-kb 100 --warn-size-kb 1
+expect 0 'WARN \[dist.size\] payload is [0-9]+ KB, above --warn-size-kb 1 KB' "dist.size: above the warning only warns"
+run --dir "$d" --max-size-kb 30000
+expect 2 'above 25600: pass --allow-oversize' "dist.size: above 25600 needs --allow-oversize"
+run --dir "$d" --max-size-kb 30000 --allow-oversize
+expect 0 'dist.size +error +pass' "dist.size: --allow-oversize"
+run --dir "$d" --max-size-kb 10 --warn-size-kb 20
+expect 2 'is above --max-size-kb' "dist.size: a warning above the limit is refused"
+
+# ---------------------------------------------------------------------------
+# 4. dist.secrets: file and rule only, never the value; fail closed.
+# ---------------------------------------------------------------------------
+d="$(copy_clean secrets)"
+printf '<?php // STUB_SECRET_MARKER\n' > "$d/includes/leak file.php"
+run --dir "$d"
+expect 1 'ERROR \[dist.secrets\] includes/leak file.php: credential \(gitleaks rule stub-rule\)' "dist.secrets: a gitleaks finding names file and rule"
+GITHUB_ACTIONS=true run --dir "$d"
+expect 1 '::error title=dist.secrets::credential \(gitleaks rule stub-rule\) found in the payload \(details are not printed in CI\)' "dist.secrets: CI output names no file"
+refute 'leak file' "dist.secrets: CI output has no file name"
+expect 1 'Leak-Lock' "dist.secrets: CI output points to the local scan"
+GITLEAKS_BIN="$tmp/bin/not-there" run --dir "$CLEAN"
+expect 1 'ERROR \[dist.secrets\] gitleaks is not available: credentials NOT checked' "dist.secrets: no gitleaks fails closed"
+GITLEAKS_BIN="$tmp/bin/not-there" run --dir "$CLEAN" --rule-level dist.secrets=off
+expect 0 'dist.secrets +off +off' "dist.secrets: off skips gitleaks"
+
+d="$(copy_clean homepath)"
+printf '<?php // built in %s\n' "/ho""me/alice/src/plugin" > "$d/includes/built.php"
+run --dir "$d"
+expect 1 'ERROR \[dist.secrets\] includes/built.php: sensitive data' "dist.secrets: a home path"
+refute 'alice' "dist.secrets: the value is not printed"
+
+# The real gitleaks, when this machine has it.
+if command -v gitleaks >/dev/null 2>&1; then
+  d="$(copy_clean realgl)"
+  key="AK""IA""QZ7RW4M2XK5TBN3L"
+  printf '<?php\n$aws_access_key_id = "%s";\n' "$key" > "$d/includes/aws.php"
+  GITLEAKS_BIN="$(command -v gitleaks)" run --dir "$d"
+  expect 1 'ERROR \[dist.secrets\] includes/aws.php: credential \(gitleaks rule ' "dist.secrets: real gitleaks finds a key"
+  refute "$key" "dist.secrets: the key is not printed"
+  GITLEAKS_BIN="$(command -v gitleaks)" run --dir "$CLEAN"
+  expect 0 'dist.secrets +error +pass' "dist.secrets: real gitleaks passes the clean fixture"
+else
+  note "gitleaks not on PATH: the real-gitleaks cases did not run (the stand-in cases did)"
+fi
+
+# ---------------------------------------------------------------------------
+# 5. Arguments.
+# ---------------------------------------------------------------------------
+run
+expect 2 '--dir or --zip is required' "no --dir or --zip"
+run --dir "$tmp/nope"
+expect 2 '--dir not found' "a missing --dir"
+run --dir "$CLEAN" --bogus
+expect 2 'unknown option: --bogus' "an unknown option"
+run --dir "$CLEAN" --level loud
+expect 2 'invalid level' "a bad --level"
+run --dir "$CLEAN" --max-size-kb 12k
+expect 2 'not a whole number' "a bad number"
+run --help
+expect 0 'Usage: scripts/ci_wp_verify_dist.sh' "--help"
+
+if [[ $failures -gt 0 ]]; then
+  echo "[ci_wp_verify_dist_test] $failures failure(s)" >&2
+  exit 1
+fi
+echo "[ci_wp_verify_dist_test] all passed"

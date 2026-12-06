@@ -16,7 +16,7 @@ Two kinds of runner:
 
 | Stack | Scripts | Guide |
 |---|---|---|
-| WordPress | `ci_wp_build.sh`, `ci_wp_phpunit.sh`, `ci_wp_plugin_check.sh` | [below](#wordpress) |
+| WordPress | `ci_wp_build.sh`, `ci_wp_verify_dist.sh`, `ci_wp_phpunit.sh`, `ci_wp_plugin_check.sh` | [below](#wordpress) |
 | Laravel and PHP | `ci_laravel.sh`, `local_test_php.sh` | [Usage](usage.md#reusable-workflow-helper-scripts) |
 | Pimcore | `ci_pimcore_bundle_check.sh` | [below](#pimcore) |
 | Django | `ci_django.sh` | [Usage](usage.md#reusable-workflow-helper-scripts) |
@@ -32,8 +32,8 @@ Two kinds of runner:
 
 ## WordPress
 
-Three scripts cover a plugin: build the package, run its PHPUnit suite, and run
-WordPress plugin-check against it. They run unchanged in CI and on a laptop.
+Four scripts cover a plugin: build the package, verify what it ships, run its
+PHPUnit suite, and run WordPress plugin-check against it. They run unchanged in CI and on a laptop.
 
 ### Build the package: `ci_wp_build.sh`
 
@@ -64,6 +64,46 @@ scripts/ci_wp_build.sh --workdir . --slug my-plugin --zip false
 
 Exit codes: 0 built; 1 a packaging step failed; 2 bad arguments; N a failing
 composer or asset command's own code.
+
+### Verify the package: `ci_wp_verify_dist.sh`
+
+Checks a built plugin directory or release zip before it ships and reports
+every violation, not only the first. A zip is unpacked to a temporary
+directory; with `--dir` and `--zip` together the zip is checked and both must
+hold the same files.
+
+```bash
+scripts/ci_wp_verify_dist.sh --zip build/my-plugin-1.2.3.zip
+scripts/ci_wp_verify_dist.sh --dir build/my-plugin --allow-entry vendor --min-pot-strings 10
+```
+
+| Rule | Fails on |
+|---|---|
+| `dist.forbidden` | VCS and CI files, `node_modules`, `vendor`, `tests`, `bin`, `scripts`, `docs`, `build`, `dist`, IDE dirs, manifests, lockfiles, linter configs, `.env` at the top level. `--allow-entry vendor` removes a default, `--extra-forbidden <glob>` adds one. |
+| `dist.dotfiles` | a dotfile or dot-directory anywhere (a directory is reported once). |
+| `dist.symlinks` | a symlink. |
+| `dist.strays` | `*.log *.bak *~ *.orig *.rej *.test.js .DS_Store Thumbs.db`. |
+| `dist.required` | no main file (`<slug>.php`, `--main-file`, or a root PHP file with `Plugin Name:`), no `readme.txt` (any case), a missing `--required` path. |
+| `dist.version` | main file `Version:` differs from readme `Stable tag:`; `trunk` only with `--allow-trunk`. |
+| `dist.size` | above `--max-size-kb` (default 10240). Above `--warn-size-kb` (default 5120) it only warns. |
+| `dist.pot` | `languages/<slug>.pot` missing or under `--min-pot-strings` strings (off at 0, the default). |
+| `dist.secrets` | a gitleaks finding (`--no-git`, default rules, a `.gitleaks.toml` in the payload is ignored), or a `check_sensitive.sh --binary` hit (machine identifiers, home paths, personal terms; author emails do not block). |
+| `dist.manifest` | the manifest cannot be written, or lies inside the payload. Default path: `<zip without .zip>.manifest.txt`; `--manifest` sets it. |
+
+- Levels come from `lib/guards.sh`: `--level`, `--rule-level id=level`, a
+  `.wp-guards.yml` in the current directory (or `--config`), then
+  `WP_GUARDS_RULE_LEVELS` / `WP_GUARDS_LEVEL`. A `.wp-guards.yml` inside the
+  payload is not read: a package does not relax its own checks.
+- `--max-size-kb` is a hard stop. No level, not even `off`, lowers it. Raising
+  it above 25600 needs `--allow-oversize`.
+- `dist.secrets` fails closed: no gitleaks means the rule fails with
+  "credentials NOT checked". Install the pinned release with
+  `scripts/ci_security.sh --install-gitleaks`. Only file and rule are printed,
+  never the value; in CI not even the file, and the run points to a local scan.
+
+Exit codes: 0 every error-level rule passed; 1 an error-level rule failed or
+the size limit was exceeded; 2 bad arguments, a missing input, or `unzip`
+missing.
 
 ### Run the tests: `ci_wp_phpunit.sh`
 

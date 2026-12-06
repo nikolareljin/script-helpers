@@ -1776,6 +1776,58 @@ ENVIRONMENT:
   PLUGIN_CHECK_RETRY_DELAY       Seconds before retry n is n x this, 0-999 (default: 5).
 ```
 
+### `scripts/ci_wp_verify_dist.sh`
+
+Verify a built WordPress plugin payload (directory or zip) before it ships.
+
+```text
+Usage: scripts/ci_wp_verify_dist.sh (--dir <path> | --zip <file>) [options]
+  --dir <path>              Built plugin directory (the one that holds <slug>.php).
+  --zip <file>              Release zip. Unpacked to a temporary directory and
+                            checked instead of --dir. With both, the zip is checked
+                            and dist.manifest also requires the same file list in both.
+  --slug <slug>             Plugin slug (default: the directory name, or the zip's
+                            single top-level directory).
+  --main-file <file>        Main plugin file (default: <slug>.php, else the first
+                            root *.php with a "Plugin Name:" header).
+  --required <path>         Extra file the payload must contain. Repeatable. The main
+                            file and readme.txt are always required.
+  --extra-forbidden <name>  Extra top-level name or glob to refuse. Repeatable.
+  --allow-entry <name>      Remove a name from the default forbidden list, e.g.
+                            vendor for a plugin that ships its dependencies. Repeatable.
+  --allow-trunk             Accept "Stable tag: trunk".
+  --max-size-kb <N>         Hard size limit (default: 10240, the WordPress.org upload
+                            limit). Above it the run fails at any level.
+  --allow-oversize          Allow --max-size-kb above 25600.
+  --warn-size-kb <N>        Early size warning (default: 5120).
+  --min-pot-strings <N>     Require languages/<slug>.pot with at least N strings
+                            (default: 0, no check).
+  --manifest <path>         Write the sorted file list here (default: next to --zip
+                            as <zip without .zip>.manifest.txt; none for --dir only).
+  --level <error|warn|off>  Level for every rule not set by id.
+  --rule-level <id=level>   Level for one rule. Repeatable.
+  --config <file>           Rule levels file (default: .wp-guards.yml in the current
+                            directory). One inside the payload is never read.
+  -h, --help                Show this help message.
+```
+
+Exit codes:
+
+```text
+0  Every error-level rule passed (also -h/--help).
+1  An error-level rule failed, or the payload is above --max-size-kb.
+2  Bad arguments: unknown option, an option without its value, neither --dir
+nor --zip, a missing directory or zip, a bad number or level, --max-size-kb
+above 25600 without --allow-oversize, --warn-size-kb above --max-size-kb,
+unzip missing, or a zip that could not be unpacked.
+```
+
+Example:
+
+```text
+  scripts/ci_wp_verify_dist.sh --zip build/my-plugin-1.2.3.zip --allow-entry vendor
+```
+
 ### `ps/scripts/ci_go.ps1`
 
 Run Go CI steps (vet, test) on Windows.
