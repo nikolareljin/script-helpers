@@ -16,7 +16,7 @@ $ port_next_free 8000
 
 Reusable Bash helpers extracted from projects in this workspace. Source the loader, import only the modules you need, and call the functions in your own scripts.
 
-48 Bash modules and 32 PowerShell mirrors. The Bash modules run unchanged on the bash 3.2 macOS ships.
+49 Bash modules and 32 PowerShell mirrors. The Bash modules run unchanged on the bash 3.2 macOS ships.
 
 - [Installation](installation.md)
 - [Adopt script-helpers in a repository](adopt.md): the submodule, hooks, scanners and tests, step by step
@@ -99,6 +99,7 @@ Modules overview
 - foxguard: find, install and verify the pinned foxguard scanner that `scripts/ci_security.sh` runs.
 - gitleaks: find the gitleaks to run, and install the pinned secret scanner on a host that has none or an older one.
 - scanner: which gitleaks or foxguard on `PATH` may run: the pinned version or newer.
+- guards: rule ids with `error`/`warn`/`off` levels, GitHub annotations or plain text, a summary table, and an exit status that only `error` failures set.
 - cloudflare - deploy to Cloudflare with wrangler: credential and account-id resolution, version and deploy-config derivation, a typed confirmation for protected environments, and a smoke test that asserts the deployed version is the one now live. Shares one deploy definition with CI through `CF_DEPLOY_*`.
 
 If you add a new module or function, update [the API index](api.md), the relevant page under `modules/`, and the `nav:` list in `mkdocs.yml`. `make lint-docs` checks the first two; `mkdocs build --strict` checks the third. See AGENTS.md for the process and checklist.
