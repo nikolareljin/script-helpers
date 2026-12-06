@@ -263,7 +263,21 @@ expect 0 'dist.secrets +off +off' "dist.secrets: off skips gitleaks"
 d="$(copy_clean binary)"
 { printf '\211PNG\r\n\032\n\000\001\002'; printf 'STUB_SECRET_MARKER'; printf '\000\377\376'; } > "$d/assets/logo.png"
 run --dir "$d"
-expect 1 'ERROR \[dist.secrets\] assets/logo.png: credential in a binary file.s strings \(gitleaks rule stub-rule\)' "dist.secrets: a binary file's strings are scanned"
+expect 1 'ERROR \[dist.secrets\] assets/logo.png: credential \(gitleaks rule stub-rule\)' "dist.secrets: a binary file's strings are scanned"
+if [[ "$(grep -c 'leak file.php' <<<"$(GITLEAKS_BIN="$GITLEAKS_BIN" bash "$SCRIPT" --dir "$tmp/secrets/wp-plugin-clean" 2>&1)")" -eq 1 ]]; then
+  note "ok: dist.secrets: a hit in both scans is reported once"
+else
+  error "dist.secrets: a text file hit is not deduplicated"
+fi
+if [[ "$(id -u)" -ne 0 ]]; then
+  d="$(copy_clean unreadable)"
+  printf 'x\n' > "$d/assets/locked.css"; chmod 000 "$d/assets/locked.css"
+  run --dir "$d" --rule-level dist.manifest=off
+  chmod 644 "$d/assets/locked.css"
+  expect 1 'ERROR \[dist.secrets\] assets/locked.css: could not extract strings: credentials NOT checked' "dist.secrets: a file that cannot be read fails closed"
+else
+  note "running as root: the unreadable-file case did not run"
+fi
 GITLEAKS_BIN="$tmp/bin/old-gitleaks" run --dir "$CLEAN"
 expect 1 "no 'dir --max-archive-depth'.*credentials NOT checked" "dist.secrets: a gitleaks without archive scanning fails closed"
 
@@ -291,8 +305,15 @@ if command -v gitleaks >/dev/null 2>&1; then
   d="$(copy_clean realbin)"
   { head -c 64 /dev/urandom; printf '\000aws_access_key_id = "%s"\000' "$key"; head -c 64 /dev/urandom; } > "$d/assets/data.bin"
   GITLEAKS_BIN="$(command -v gitleaks)" run --dir "$d"
-  expect 1 "ERROR \\[dist.secrets\\] assets/data.bin: credential in a binary file.s strings" "dist.secrets: real gitleaks, a key in a binary file"
+  expect 1 "ERROR \\[dist.secrets\\] assets/data.bin: credential \\(gitleaks rule " "dist.secrets: real gitleaks, a key in a binary file"
   refute "$key" "dist.secrets: the key is not printed (binary)"
+  d="$(copy_clean realskip)"
+  mkdir -p "$d/assets/js"
+  printf 'var c={aws_access_key_id:"%s"};\n' "$key" > "$d/assets/js/app.min.js"
+  printf '<svg><desc>aws_access_key_id = "%s"</desc></svg>\n' "$key" > "$d/assets/icon.svg"
+  GITLEAKS_BIN="$(command -v gitleaks)" run --dir "$d"
+  expect 1 'ERROR \[dist.secrets\] assets/js/app.min.js: credential' "dist.secrets: a key in a *.min.js gitleaks skips by path"
+  expect 1 'ERROR \[dist.secrets\] assets/icon.svg: credential' "dist.secrets: a key in a *.svg gitleaks skips by path"
   GITLEAKS_BIN="$(command -v gitleaks)" run --dir "$CLEAN"
   expect 0 'dist.secrets +error +pass' "dist.secrets: real gitleaks passes the clean fixture"
 else

@@ -53,11 +53,12 @@
 #   dist.size       above --warn-size-kb: a warning. Above --max-size-kb: a hard
 #                   stop no level lowers.
 #   dist.pot        languages/<slug>.pot has at least --min-pot-strings strings.
-#   dist.secrets    gitleaks (dir, default rules, archives 3 deep, binary files
-#                   through their printable strings) on the payload, plus
+#   dist.secrets    gitleaks (dir, default rules, archives 3 deep) on the payload
+#                   and on the printable strings of every file, plus
 #                   check_sensitive.sh --binary per file (machine identifiers, home
 #                   paths, personal terms; author emails do not block). When
-#                   gitleaks cannot run, the rule fails: credentials NOT checked.
+#                   gitleaks cannot run or a file cannot be read, the rule fails:
+#                   credentials NOT checked.
 #                   Only file and rule are printed, never the value; in CI one line
 #                   with neither (see scripts/security_notice.sh).
 #   dist.manifest   the manifest is written; with --dir and --zip, both list the
@@ -269,7 +270,11 @@ fi
 if [[ -n "$zip" ]]; then
   bytes="$(wc -c < "$zip" | tr -d ' ')"; what="zip"
 else
-  bytes="$( ( cd "$root" && find . -type f -exec cat {} + ) | wc -c | tr -d ' ')"; what="payload"
+  # Sizes from ls -ln (column 5): an unreadable file still counts, and is
+  # reported by dist.secrets instead of aborting the run here.
+  bytes="$( (cd "$root" && find . -type f -exec ls -ln {} +) | awk '{ s += $5 } END { printf "%d", s }')" \
+    || die2 "could not size the payload"
+  what="payload"
 fi
 kb=$(( (bytes + 1023) / 1024 ))
 size_level="$(guards_level dist.size)" || exit 2
@@ -332,45 +337,57 @@ if [[ "$secrets_level" != off ]]; then
     # Our own config, so a .gitleaks.toml in the payload cannot allow itself.
     printf 'title = "script-helpers default"\n[extend]\nuseDefault = true\n' > "$tmp/gitleaks.toml"
     mkdir "$tmp/glsrc" "$tmp/bstr"
-    # gitleaks skips binary files, so their printable runs (8+ characters) are
-    # scanned as text from a mirror tree. Each copy is <name>.strings: the
-    # default rules skip paths such as *.png or *.bin by extension. Nested archives (zip, phar, tar.gz)
-    # are opened by gitleaks itself, 3 levels deep.
+    : > "$tmp/bstr.map"; : > "$tmp/gl.all"
+    # The default rules skip many files by path (*.png, *.svg, *.min.js,
+    # lockfiles) and gitleaks skips binary files. So the printable runs (8+
+    # characters) of EVERY file are scanned again from a mirror: <n>.txt, with
+    # bstr.map mapping n back to the payload path (short names: no NAME_MAX
+    # trouble). A file whose strings cannot be read fails closed. Nested
+    # archives (zip, phar, tar.gz) are opened by gitleaks itself, 3 deep.
+    n=0
     while IFS= read -r -d '' p; do
       [[ -s "$root/$p" ]] || continue
-      grep -Iq . "$root/$p" 2>/dev/null && continue
-      mkdir -p "$tmp/bstr/$(dirname "$p")"
-      LC_ALL=C tr -c '[:print:]' '\n' < "$root/$p" | awk 'length >= 8' > "$tmp/bstr/$p.strings" || true
+      n=$((n + 1))
+      if LC_ALL=C tr -c '[:print:]' '\n' < "$root/$p" 2>/dev/null | awk 'length >= 8' > "$tmp/bstr/$n.txt"; then
+        printf '%s\t%s\n' "$n" "$p" >> "$tmp/bstr.map"
+      else
+        rm -f "$tmp/bstr/$n.txt"
+        guards_fail dist.secrets "could not extract strings: credentials NOT checked" "$p"
+      fi
     done < <(list_paths "$root" -type f)
     if ! "$gl" dir --help 2>&1 | grep -q -- --max-archive-depth; then
       guards_fail dist.secrets "$gl has no 'dir --max-archive-depth' (gitleaks 8.19 or newer): credentials NOT checked"
     else
-      # scan_dir <dir> <prefix-to-strip> <suffix>: one gitleaks run, hits reported.
+      # scan_dir <dir> <map>: one gitleaks run; "path<TAB>rule" lines appended
+      # to gl.all. With a map, the mirror's <n>.txt is turned back into the path.
       scan_dir() {
-        local src="$1" strip="$2" suffix="$3" rc=0 f r
+        local src="$1" map="${2:-/dev/null}" rc=0
         rm -f "$tmp/gl.json"
         ( cd "$tmp/glsrc" && "$gl" dir "$src" --max-archive-depth 3 --config "$tmp/gitleaks.toml" \
             --ignore-gitleaks-allow --no-banner --redact --exit-code 1 --report-format json \
             --report-path "$tmp/gl.json" ) >"$tmp/gl.out" 2>&1 || rc=$?
         if [[ $rc -eq 1 && -s "$tmp/gl.json" ]]; then
           # Pairs of RuleID and File from the JSON report; the value is never read.
-          awk -v root="$strip/" -v mirror="$([[ -n "$suffix" ]] && echo 1)" '
+          if ! awk -v root="$src/" -v usemap="$([[ -n "${2:-}" ]] && echo 1)" '
+            FILENAME != ARGV[ARGC - 1] { split($0, kv, "\t"); m[kv[1] ".txt"] = substr($0, length(kv[1]) + 2); next }
             /"RuleID":/ { r = $0; sub(/.*"RuleID": *"/, "", r); sub(/".*/, "", r) }
             /"File":/   { f = $0; sub(/.*"File": *"/, "", f); sub(/",? *$/, "", f)
                           if (index(f, root) == 1) f = substr(f, length(root) + 1)
-                          if (mirror) sub(/\.strings$/, "", f)
-                          print f "\t" r }' "$tmp/gl.json" | LC_ALL=C sort -u > "$tmp/gl.hits"
-          if [[ -s "$tmp/gl.hits" ]]; then
-            while IFS=$'\t' read -r f r; do secret_hit "$f" "credential$suffix (gitleaks rule $r)"; done < "$tmp/gl.hits"
-          else
+                          if (usemap) f = m[f]
+                          if (f == "") { bad = 1; next }
+                          print f "\t" r; got = 1 }
+            END { exit (bad || !got) }' "$map" "$tmp/gl.json" >> "$tmp/gl.all"; then
             guards_fail dist.secrets "gitleaks reported findings that could not be read: credentials NOT checked"
           fi
         elif [[ $rc -ne 0 ]]; then
           guards_fail dist.secrets "gitleaks failed (exit $rc): credentials NOT checked"
         fi
       }
-      scan_dir "$root" "$root" ""
-      [[ -z "$(ls -A "$tmp/bstr")" ]] || scan_dir "$tmp/bstr" "$tmp/bstr" " in a binary file's strings"
+      scan_dir "$root"
+      [[ $n -eq 0 ]] || scan_dir "$tmp/bstr" "$tmp/bstr.map"
+      while IFS=$'\t' read -r f r; do
+        secret_hit "$f" "credential (gitleaks rule $r)"
+      done < <(LC_ALL=C sort -u "$tmp/gl.all")
     fi
   fi
   # Machine identifiers, home paths and personal terms, file by file.

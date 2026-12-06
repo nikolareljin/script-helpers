@@ -87,7 +87,7 @@ scripts/ci_wp_verify_dist.sh --dir build/my-plugin --allow-entry vendor --min-po
 | `dist.version` | main file `Version:` differs from readme `Stable tag:`; `trunk` only with `--allow-trunk`. |
 | `dist.size` | above `--max-size-kb` (default 10240). Above `--warn-size-kb` (default 5120) it only warns. |
 | `dist.pot` | `languages/<slug>.pot` missing or under `--min-pot-strings` strings (off at 0, the default). |
-| `dist.secrets` | a gitleaks finding (`dir`, default rules, a `.gitleaks.toml` in the payload is ignored), including the printable strings of binary files and archives nested up to 3 deep (`--max-archive-depth 3`, gitleaks 8.19 or newer), or a `check_sensitive.sh --binary` hit (machine identifiers, home paths, personal terms; author emails do not block). |
+| `dist.secrets` | a gitleaks finding (`dir`, default rules, a `.gitleaks.toml` in the payload is ignored), including the printable strings of every file (binaries and paths the default rules skip, such as `*.svg` or `*.min.js`) and archives nested up to 3 deep (`--max-archive-depth 3`, gitleaks 8.19 or newer), or a `check_sensitive.sh --binary` hit (machine identifiers, home paths, personal terms; author emails do not block). |
 | `dist.manifest` | the manifest cannot be written, or lies inside the payload. Default path: `<zip without .zip>.manifest.txt`; `--manifest` sets it. |
 
 - Levels come from `lib/guards.sh`: `--level`, `--rule-level id=level`, a
@@ -96,8 +96,8 @@ scripts/ci_wp_verify_dist.sh --dir build/my-plugin --allow-entry vendor --min-po
   payload is not read: a package does not relax its own checks.
 - `--max-size-kb` is a hard stop. No level, not even `off`, lowers it. Raising
   it above 25600 needs `--allow-oversize`.
-- `dist.secrets` fails closed: no gitleaks means the rule fails with
-  "credentials NOT checked". Install the pinned release with
+- `dist.secrets` fails closed: no gitleaks, or a file whose strings cannot be
+  read, fails the rule with "credentials NOT checked". Install the pinned release with
   `scripts/ci_security.sh --install-gitleaks`. Only file and rule are printed,
   never the value. In CI one line says only that something was found, and the
   run points to a local scan.
