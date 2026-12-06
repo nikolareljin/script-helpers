@@ -347,20 +347,24 @@ if [[ "$secrets_level" != off ]]; then
     # trouble). A file whose strings cannot be read fails closed. Nested
     # archives (zip, phar, tar.gz) are opened by gitleaks itself, 3 deep.
     n=0
+    # The ZIP itself goes through the mirror too: its comment and other bytes
+    # outside the members are not in the unpacked payload.
     while IFS= read -r -d '' p; do
-      [[ -s "$root/$p" ]] || continue
+      src_file="$root/$p"
+      if [[ -n "$zip" && "$p" == "$zip" ]]; then src_file="$zip"; p="$(basename -- "$zip") (archive)"; fi
+      [[ -s "$src_file" ]] || continue
       n=$((n + 1))
       # A fixed first line: gitleaks sniffs the start of a file, and a mirror
       # that began with "%PDF-1.7" or another magic would be skipped as binary.
       if { echo "printable strings of a payload file"
-           LC_ALL=C tr -c '[:print:]' '\n' < "$root/$p" 2>/dev/null | awk 'length >= 8'
+           LC_ALL=C tr -c '[:print:]\t' '\n' < "$src_file" 2>/dev/null | awk 'length >= 8'
          } > "$tmp/bstr/$n.txt"; then
         printf '%s\t%s\n' "$n" "$p" >> "$tmp/bstr.map"
       else
         rm -f -- "$tmp/bstr/$n.txt"
         guards_fail dist.secrets "could not extract strings: credentials NOT checked" "$p"
       fi
-    done < <(list_paths "$root" -type f)
+    done < <(list_paths "$root" -type f; if [[ -n "$zip" ]]; then printf '%s\0' "$zip"; fi)
     if [[ "$("$gl" dir --help 2>&1)" != *--max-archive-depth* ]]; then
       guards_fail dist.secrets "$gl has no 'dir --max-archive-depth' (gitleaks 8.19 or newer): credentials NOT checked"
     else
