@@ -1,0 +1,92 @@
+# guards
+
+Shared base for guard scripts: every rule has a stable id and a level (`error`, `warn` or `off`), failures are reported as GitHub annotations in Actions and as plain text elsewhere, and the run ends with a summary table. The exit status is non-zero only when an `error`-level rule failed, so `warn` never blocks. Needs no other module; runs on bash 3.2.
+
+Level resolution
+----------------
+
+The first match wins:
+
+| # | Source | Example |
+|---|---|---|
+| 1 | `--rule-level id=level` | `--rule-level dist.size=error` |
+| 2 | `--level level` | `--level warn` |
+| 3 | `.wp-guards.yml` `rules:` map | `dist.size: error` |
+| 4 | `.wp-guards.yml` `level:` | `level: warn` |
+| 5 | `WP_GUARDS_RULE_LEVELS` (set by CI wrappers) | `dist.size=error,dist.dotfiles=warn` |
+| 6 | `WP_GUARDS_LEVEL` (set by CI wrappers) | `warn` |
+| 7 | the default given to `guards_rule_register` | |
+
+A global `--level` beats a per-rule entry in the file: the command line always wins over anything committed.
+
+`.wp-guards.yml` is flat YAML, read without yq: a top-level `level:` and a `rules:` map of `id: level` on indented lines. Comments, quotes and CRLF line endings are accepted; other top-level keys are ignored. An invalid level anywhere is refused with exit 2.
+
+```yaml
+level: warn
+rules:
+  dist.size: error
+  meta.license-file: off
+```
+
+Example
+-------
+
+```bash
+source scripts/script-helpers/helpers.sh
+shlib_import guards
+
+guards_rule_register dist.dotfiles error
+guards_rule_register dist.size warn
+guards_load_config || exit 2          # .wp-guards.yml, when present
+guards_parse_args "$@" || exit 2      # --level, --rule-level, --config
+set -- "${GUARDS_REST[@]+"${GUARDS_REST[@]}"}"
+
+if [[ -e dist/.env ]]; then guards_fail dist.dotfiles ".env in the package" dist/.env; else guards_pass dist.dotfiles; fi
+guards_pass dist.size
+guards_summary                         # exit status: 1 only on an error-level failure
+```
+
+In GitHub Actions a failure prints `::error file=dist/.env,title=dist.dotfiles::.env in the package` (`::warning` at `warn`); locally `ERROR [dist.dotfiles] dist/.env: .env in the package`.
+
+Functions
+---------
+
+- guards_rule_register id default_level
+  - Purpose: Register a rule. The id is lower-case letters, digits, `.`, `_`, `-`.
+  - Returns: 0; 2 on an invalid id or level, or an id already registered.
+
+- guards_parse_args args...
+  - Purpose: Take `--level X`, `--rule-level id=X` (also the `--flag=value` forms) and `--config FILE`; every other argument is kept, in order, in the `GUARDS_REST` array.
+  - Returns: 0; 2 on a missing value, a malformed pair or an invalid level.
+
+- guards_set_level level
+  - Purpose: Set the command-line global level (source 2). Returns 2 on an invalid level.
+
+- guards_set_rule_level id=level
+  - Purpose: Add a command-line per-rule level (source 1); the last one for an id wins. Returns 2 when malformed.
+
+- guards_load_config [file]
+  - Purpose: Read `.wp-guards.yml` (or `file`). A missing default file is not an error; a missing named file is.
+  - Returns: 0; 2 on a missing named file or an invalid line under `rules:` or `level:`.
+
+- guards_level id
+  - Purpose: Print the resolved level of a rule.
+  - Returns: 0; 2 on an unknown rule or an invalid `WP_GUARDS_LEVEL` / `WP_GUARDS_RULE_LEVELS`, checked even when a command-line level decides.
+
+- guards_valid_level level
+  - Purpose: Return 0 for `error`, `warn` or `off`, 1 otherwise.
+
+- guards_pass id
+  - Purpose: Record a pass. A rule that already failed stays failed. Returns 2 on an unknown rule.
+
+- guards_fail id message [file] [line]
+  - Purpose: Record and report a failure at the rule's level. An `off` rule prints nothing and is not counted.
+  - Output (stdout): with `GITHUB_ACTIONS=true`, `::error file=F,line=L,title=id::message` or `::warning ...`, with `%`, CR, LF (and `:` `,` in properties) escaped; otherwise `ERROR [id] F:L: message` or `WARN [id] ...`.
+  - Returns: 0; 2 on an unknown rule or an invalid level setting.
+
+- guards_summary
+  - Purpose: Print the table of rule, level and result (`pass`, `fail`, `off`, `not run`), append it as Markdown to `GITHUB_STEP_SUMMARY` when set, and warn about a `--rule-level` or file entry naming no registered rule.
+  - Returns: 1 when an `error`-level rule failed; 2 on an invalid level setting; else 0.
+
+- guards_reset
+  - Purpose: Forget every rule, result and level setting (for tests and scripts that run several passes).
