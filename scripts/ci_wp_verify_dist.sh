@@ -133,7 +133,7 @@ if [[ -n "$slug" && ! "$slug" =~ ^[A-Za-z0-9._-]+$ ]]; then die2 "bad --slug: $s
 
 tmp="$(mktemp -d)"
 # Guarded: a subshell inherits this trap. See tests/run_bounded_test.sh.
-trap 'if [[ ${BASHPID-$$} == "$$" ]]; then rm -rf "$tmp"; fi' EXIT
+trap 'if [[ ${BASHPID-$$} == "$$" ]]; then rm -rf -- "$tmp"; fi' EXIT
 
 # ------------------------------------------------------------------ payload
 root="$dir"
@@ -357,18 +357,18 @@ if [[ "$secrets_level" != off ]]; then
          } > "$tmp/bstr/$n.txt"; then
         printf '%s\t%s\n' "$n" "$p" >> "$tmp/bstr.map"
       else
-        rm -f "$tmp/bstr/$n.txt"
+        rm -f -- "$tmp/bstr/$n.txt"
         guards_fail dist.secrets "could not extract strings: credentials NOT checked" "$p"
       fi
     done < <(list_paths "$root" -type f)
-    if ! "$gl" dir --help 2>&1 | grep -q -- --max-archive-depth; then
+    if [[ "$("$gl" dir --help 2>&1)" != *--max-archive-depth* ]]; then
       guards_fail dist.secrets "$gl has no 'dir --max-archive-depth' (gitleaks 8.19 or newer): credentials NOT checked"
     else
       # scan_dir <dir> <map>: one gitleaks run; "path<TAB>rule" lines appended
       # to gl.all. With a map, the mirror's <n>.txt is turned back into the path.
       scan_dir() {
         local src="$1" map="${2:-/dev/null}" rc=0
-        rm -f "$tmp/gl.json"
+        rm -f -- "$tmp/gl.json"
         ( cd "$tmp/glsrc" && "$gl" dir "$src" --max-archive-depth 3 --config "$tmp/gitleaks.toml" \
             --ignore-gitleaks-allow --no-banner --redact --exit-code 1 --report-format json \
             --report-path "$tmp/gl.json" ) >"$tmp/gl.out" 2>&1 || rc=$?
