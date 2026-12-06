@@ -37,6 +37,7 @@ This index lists all modules and their functions. See the linked module pages fo
 - [foxguard](./modules/foxguard.md)
 - [gitleaks](./modules/gitleaks.md)
 - [scanner](./modules/scanner.md)
+- [guards](./modules/guards.md)
 - [adb](./modules/adb.md)
 - [ios](./modules/ios.md)
 - [serve](./modules/serve.md)
