@@ -10,14 +10,14 @@ The first match wins:
 | # | Source | Example |
 |---|---|---|
 | 1 | `--rule-level id=level` | `--rule-level dist.size=error` |
-| 2 | `--level level` | `--level warn` |
-| 3 | `.wp-guards.yml` `rules:` map | `dist.size: error` |
-| 4 | `.wp-guards.yml` `level:` | `level: warn` |
-| 5 | `WP_GUARDS_RULE_LEVELS` (set by CI wrappers) | `dist.size=error,dist.dotfiles=warn` |
+| 2 | `.wp-guards.yml` `rules:` map | `dist.size: error` |
+| 3 | `WP_GUARDS_RULE_LEVELS` (set by CI wrappers) | `dist.size=error,dist.dotfiles=warn` |
+| 4 | `--level level` | `--level warn` |
+| 5 | `.wp-guards.yml` `level:` | `level: warn` |
 | 6 | `WP_GUARDS_LEVEL` (set by CI wrappers) | `warn` |
 | 7 | the default given to `guards_rule_register` | |
 
-A global `--level` beats a per-rule entry in the file: the command line always wins over anything committed.
+A per-rule level from any source beats every global level, so `--level warn` lowers only the rules nobody set by id. Within each group the command line wins, then the file, then the CI environment.
 
 `.wp-guards.yml` is flat YAML, read without yq: a top-level `level:` and a `rules:` map of `id: level` on indented lines. Comments, quotes and CRLF line endings are accepted; other top-level keys are ignored. An invalid level anywhere is refused with exit 2.
 

@@ -50,13 +50,20 @@ expect_eq "env level beats default" "off" "$(guards_level dist.size)"
 export WP_GUARDS_RULE_LEVELS="dist.dotfiles=warn, dist.size=error"
 expect_eq "env rule level beats env level" "error" "$(guards_level dist.size)"
 guards_load_config "$tmp/g.yml"
-expect_eq "file level beats env" "off" "$(guards_level dist.dotfiles)"
+expect_eq "env rule level beats file level" "warn" "$(guards_level dist.dotfiles)"
 expect_eq "file rule beats file level" "error" "$(guards_level dist.size)"
-guards_parse_args --level warn
-expect_eq "--level beats file rule" "warn" "$(guards_level dist.size)"
-guards_parse_args --rule-level dist.size=off
-expect_eq "--rule-level beats --level" "off" "$(guards_level dist.size)"
-expect_eq "--level still applies to others" "warn" "$(guards_level dist.dotfiles)"
+guards_parse_args --level off
+expect_eq "env rule level beats --level" "warn" "$(guards_level dist.dotfiles)"
+expect_eq "file rule beats --level" "error" "$(guards_level dist.size)"
+guards_parse_args --rule-level dist.size=warn
+expect_eq "--rule-level beats file rule" "warn" "$(guards_level dist.size)"
+unset WP_GUARDS_RULE_LEVELS
+expect_eq "--level beats file level" "off" "$(guards_level dist.dotfiles)"
+guards_reset; guards_rule_register dist.dotfiles error
+export WP_GUARDS_LEVEL=warn
+guards_load_config "$tmp/g.yml"
+expect_eq "file level beats env level" "off" "$(guards_level dist.dotfiles)"
+unset WP_GUARDS_LEVEL
 
 setup
 guards_parse_args --level=ERROR --rule-level=dist.size=Warn pos1 --config "$tmp/g.yml" pos2

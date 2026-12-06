@@ -4,12 +4,13 @@
 #
 # Level of a rule, first match wins:
 #   1. --rule-level id=level      (guards_parse_args / guards_set_rule_level)
-#   2. --level level              (guards_parse_args / guards_set_level)
-#   3. .wp-guards.yml rules: map  (guards_load_config)
-#   4. .wp-guards.yml level:
-#   5. WP_GUARDS_RULE_LEVELS="id=level,id=level"   (set by CI wrappers)
+#   2. .wp-guards.yml rules: map  (guards_load_config)
+#   3. WP_GUARDS_RULE_LEVELS="id=level,id=level"   (set by CI wrappers)
+#   4. --level level              (guards_parse_args / guards_set_level)
+#   5. .wp-guards.yml level:
 #   6. WP_GUARDS_LEVEL
 #   7. the default given to guards_rule_register
+# A per-rule level from any source beats every global level.
 #
 # bash 3.2: no associative arrays. State lives in indexed arrays and
 # newline-delimited "id=level" strings.
@@ -231,10 +232,10 @@ guards_level() {
     fi
   fi
   if v="$(_guards_lookup "$id" "$_GUARDS_CLI_RULES")"; then echo "$v"; return 0; fi
-  if [[ -n "$_GUARDS_CLI_LEVEL" ]]; then echo "$_GUARDS_CLI_LEVEL"; return 0; fi
   if v="$(_guards_lookup "$id" "$_GUARDS_FILE_RULES")"; then echo "$v"; return 0; fi
-  if [[ -n "$_GUARDS_FILE_LEVEL" ]]; then echo "$_GUARDS_FILE_LEVEL"; return 0; fi
   if v="$(_guards_lookup "$id" "$env_rules")"; then echo "$v"; return 0; fi
+  if [[ -n "$_GUARDS_CLI_LEVEL" ]]; then echo "$_GUARDS_CLI_LEVEL"; return 0; fi
+  if [[ -n "$_GUARDS_FILE_LEVEL" ]]; then echo "$_GUARDS_FILE_LEVEL"; return 0; fi
   if [[ -n "$env_level" ]]; then echo "$env_level"; return 0; fi
   echo "${_GUARDS_DEFAULTS[$i]}"
 }
