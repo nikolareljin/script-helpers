@@ -24,8 +24,10 @@ _GUARDS_FILE_LEVEL=""
 _GUARDS_FILE_RULES=""
 GUARDS_REST=()
 
-# Usage: _guards_err <message...>; usage error on stderr.
-_guards_err() { echo "[guards] $*" >&2; }
+# Usage: _guards_err <message...>; usage error on stderr. The message quotes
+# values from .wp-guards.yml, which the checked repository may hold, so it
+# goes through guards_clean.
+_guards_err() { echo "[guards] $(guards_clean "$*" 0)" >&2; }
 
 # Usage: _guards_lower <text>; prints the text in lower case.
 _guards_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }

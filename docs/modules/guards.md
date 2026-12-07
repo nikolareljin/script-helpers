@@ -100,6 +100,7 @@ A guard script prints text it does not control: file names, header values, the o
 |---|---|
 | a value inside a message of your own | `guards_clean` |
 | a failure | `guards_fail`, as it is |
+| a usage error (`[guards] ...`, which quotes `.wp-guards.yml`) | nothing: it is printed through `guards_clean` |
 | a tool's log, printed whole | `guards_log_untrusted` |
 
 ```bash

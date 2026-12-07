@@ -129,6 +129,22 @@ guards_fail no.such x >/dev/null 2>&1; expect_eq "unknown rule rejected" "2" "$?
 # commands <text>: what a runner would run from the text (see the awk file).
 commands() { tr '\r' '\n' <<<"$1" | awk -f tests/fixtures/workflow_commands.awk; }
 nl=$'\n'; cr=$'\r'
+# .wp-guards.yml comes from the checked repository: its values in an error.
+setup
+printf 'rules:\n  x##[error]y: warn\n' > "$tmp/h1.yml"
+out="$(guards_load_config "$tmp/h1.yml" 2>&1)"; rc=$?
+expect_eq "config error: a rule id with ##[" "2:[guards] $tmp/h1.yml:2: invalid rule id 'x##?error]y'" "$rc:$out"
+printf 'rules:\n  a\r::error::pwned: warn\n' > "$tmp/h2.yml"
+out="$(guards_load_config "$tmp/h2.yml" 2>&1)"; rc=$?
+expect_eq "config error: a CR in a rule id" "2:BLOCKS: 0" "$rc:$(commands "$out")"
+printf 'level: ##[error]y\n' > "$tmp/h3.yml"
+out="$(guards_load_config "$tmp/h3.yml" 2>&1)"; rc=$?
+expect_eq "config error: a level with ##[" "2:BLOCKS: 0" "$rc:$(commands "$out")"
+printf 'rules:\n  dist.size: a\r::add-mask::z\n' > "$tmp/h4.yml"
+out="$(guards_load_config "$tmp/h4.yml" 2>&1)"; rc=$?
+expect_eq "config error: a CR in a rule level" "2:BLOCKS: 0" "$rc:$(commands "$out")"
+out="$(guards_parse_args --rule-level "##[error]x=warn" 2>&1)"; rc=$?
+expect_eq "argument error: a rule id with ##[" "2:BLOCKS: 0" "$rc:$(commands "$out")"
 setup
 out="$(guards_fail dist.dotfiles "m${nl}::error::pwned ##[error]y" "f${cr}::add-mask::x${nl}g" "7${nl}::z")"
 expect_eq "plain: one line, control characters as ?, ##[ broken" \
