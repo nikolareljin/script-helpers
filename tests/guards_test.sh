@@ -195,6 +195,93 @@ done
 out="$(set -euo pipefail; guards_log_untrusted tool "$tmp/no-such.log" 2>&1; GITHUB_ACTIONS=true guards_log_untrusted tool "$tmp/hostile.log" >/dev/null 2>&1; echo survived)"
 expect_eq "log: returns 0 under set -e" "survived" "$out"
 
+# --- guards_run_untrusted ---------------------------------------------------
+# The stand-in prints every shape of command, a CR-split line, a CRLF line, a
+# line on stderr and no final newline; it exits with HOSTILE_RC.
+hostile="$root_dir/tests/fixtures/hostile_tool.sh"
+want_lines="tool: ::error::pwned${nl}tool: ##?error]x${nl}tool:   ::add-mask::indented${nl}tool: ok${nl}tool: ::warning::after a CR${nl}tool: windows line${nl}tool: ::debug::on stderr${nl}tool: ::notice::no final newline"
+out="$(guards_run_untrusted tool bash "$hostile" 2>&1; echo "rc=$?")"
+expect_eq "run, no GITHUB_ACTIONS: prefix on every line, ##[ broken, CRLF as one line end, final newline added" \
+  "${want_lines}${nl}rc=0" "$out"
+expect_eq "run, no GITHUB_ACTIONS: no workflow command" "BLOCKS: 0" "$(commands "$out")"
+expect_eq "run: nothing on stdout" "" "$(guards_run_untrusted tool bash "$hostile" 2>/dev/null)"
+out="$(GITHUB_ACTIONS=true guards_run_untrusted tool bash "$hostile" 2>&1; echo "::notice::ours")"
+expect_eq "run, CI: one closed block, and the next command runs" "COMMAND: ::notice::ours${nl}BLOCKS: 1" "$(commands "$out")"
+tok="$(sed -n 's/^::stop-commands:://p' <<<"$out")"
+[[ "$tok" =~ ^[0-9a-f]{32}$ ]] && ok "run, CI: a 32 hex digit token" || error "run, CI: token [$tok]"
+if grep -Fx "::$tok::" <<<"$out" >/dev/null; then ok "run, CI: the resume token is a line of its own"; else error "run, CI: no resume line in: $out"; fi
+out="$(GITHUB_ACTIONS=true guards_run_untrusted tool true 2>&1; echo "rc=$?")"
+expect_eq "run, CI: a silent command prints nothing, no block" "rc=0" "$out"
+
+# The exit code is the command's: with and without errexit and pipefail in the
+# caller, as a plain call and behind ||. No `case` inside $(...): bash 3.2
+# reads its ')' as the end of the substitution.
+for opts in "set -euo pipefail" "set -eu; set +o pipefail" "set +e; set -o pipefail" "set +e; set +o pipefail"; do
+  out="$(eval "$opts"; rc=0; HOSTILE_RC=7 guards_run_untrusted tool bash "$hostile" 2>/dev/null || rc=$?; echo "rc=$rc"; if [[ "$-" == *e* ]]; then echo e-on; else echo e-off; fi)"
+  case "$opts" in *"set -e"*) want_e=e-on ;; *) want_e=e-off ;; esac
+  expect_eq "run: exit code kept, errexit as before ($opts)" "rc=7${nl}${want_e}" "$out"
+done
+out="$(set -euo pipefail; HOSTILE_RC=7 guards_run_untrusted tool bash "$hostile" 2>/dev/null; echo "not reached")"; rc=$?
+expect_eq "run: a plain call under set -e ends the caller with the command's code" "7:" "$rc:$out"
+# shellcheck disable=SC2317  # called through guards_run_untrusted
+two_steps() { false; echo "second step"; }
+out="$(set -e; guards_run_untrusted tool two_steps 2>&1; echo "not reached")"; rc=$?
+expect_eq "run: a function stops at its first failure under set -e" "1:" "$rc:$out"
+out="$(set +e; guards_run_untrusted tool two_steps 2>&1; echo "rc=$?")"
+expect_eq "run: and runs on without it" "tool: second step${nl}rc=0" "$out"
+out="$(guards_run_untrusted tool no-such-command-sh335 2>/dev/null; echo "rc=$?")"
+expect_eq "run: a missing command is 127" "rc=127" "$out"
+out="$(printf 'from stdin\n' | guards_run_untrusted tool cat 2>&1)"
+expect_eq "run: stdin reaches the command" "tool: from stdin" "$out"
+
+# --keep-stdout: stdout byte for byte, stderr as inert text.
+bash "$hostile" > "$tmp/raw.out" 2>/dev/null
+HOSTILE_RC=3 guards_run_untrusted --keep-stdout tool bash "$hostile" > "$tmp/kept.out" 2> "$tmp/kept.err"; rc=$?
+expect_eq "run --keep-stdout: exit code kept" "3" "$rc"
+if cmp -s "$tmp/raw.out" "$tmp/kept.out"; then ok "run --keep-stdout: stdout is unchanged"; else error "run --keep-stdout: stdout changed: $(cat "$tmp/kept.out")"; fi
+expect_eq "run --keep-stdout: stderr is prefixed" "tool: ::debug::on stderr" "$(cat "$tmp/kept.err")"
+out="$(GITHUB_ACTIONS=true guards_run_untrusted --keep-stdout tool bash "$hostile" 2>&1 >/dev/null)"
+expect_eq "run --keep-stdout, CI: stderr in one closed block" "BLOCKS: 1" "$(commands "$out")"
+
+for bad in "" "::x" "a/b" "-n" "a${nl}b"; do
+  out="$(guards_run_untrusted "$bad" bash "$hostile" 2>&1)"; rc=$?
+  if [[ $rc -eq 2 && "$out" != *pwned* ]]; then ok "run: bad prefix [$(guards_clean "$bad")] refused"; else error "run: bad prefix [$bad]: rc $rc: $out"; fi
+done
+out="$(guards_run_untrusted tool 2>&1)"; rc=$?
+expect_eq "run: no command is 2" "2" "$rc"
+
+# Live: the first line is in the log while the command still runs. The command
+# waits for a file the test creates only after it saw that line.
+# shellcheck disable=SC2317  # called through guards_run_untrusted
+slow_tool() { echo "first line"; local n=0; while [[ ! -e "$tmp/go" && $n -lt 300 ]]; do sleep 0.1; n=$((n + 1)); done; echo "second line"; }
+: > "$tmp/live.log"
+guards_run_untrusted tool slow_tool 2> "$tmp/live.log" &
+live_pid=$!
+seen=no
+for _ in $(seq 1 100); do
+  if grep -Fx "tool: first line" "$tmp/live.log" >/dev/null 2>&1; then seen=yes; break; fi
+  sleep 0.1
+done
+early="$(cat "$tmp/live.log")"
+: > "$tmp/go"
+wait "$live_pid"
+if [[ "$seen" == yes && "$early" != *"second line"* ]]; then ok "run: output is printed while the command runs"; else error "run: not live: seen=$seen early=[$early]"; fi
+expect_eq "run: and the rest follows" "tool: first line${nl}tool: second line" "$(cat "$tmp/live.log")"
+
+# --- guards_clean_e ---------------------------------------------------------
+# echo -e, as log_info prints: an escape in the value must stay text.
+# shellcheck disable=SC2028  # the escapes are the test input
+out="$(echo -e "[INFO] $(guards_clean_e 'v\n\x3a\x3aerror\x3a\x3apwned \x23\x23[error]x \0043\0043[e]')")"
+expect_eq "clean_e: echo -e prints the escapes as text" '[INFO] v\n\x3a\x3aerror\x3a\x3apwned \x23\x23[error]x \0043\0043[e]' "$out"
+expect_eq "clean_e: no workflow command through echo -e" "BLOCKS: 0" "$(commands "$out")"
+expect_eq "clean_e: cleans like guards_clean" 'a:?b ##?x? c\\d' "$(guards_clean_e "a::b ##[x${nl} c\\d")"
+expect_eq "clean_e: max counts before the doubling" 'ab\\' "$(guards_clean_e 'ab\cd' 3)"
+expect_eq "clean_e: empty" "" "$(guards_clean_e "")"
+
+# A CRLF log: one line per line, no empty line in between.
+printf 'one\r\ntwo\r\n' > "$tmp/crlf.log"
+expect_eq "log: CRLF is one line end" "tool: one${nl}tool: two" "$(guards_log_untrusted tool "$tmp/crlf.log" 2>&1)"
+
 # --- summary and exit status ------------------------------------------------
 setup
 guards_rule_register meta.license-file error

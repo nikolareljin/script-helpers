@@ -47,6 +47,11 @@
 #
 # --php-image and --node-image make a build reproducible on a laptop without
 # the toolchains installed.
+#
+# The plugin is untrusted input. What composer, the asset build, rsync, zip,
+# find and du print goes through guards_run_untrusted, and a slug, version or
+# file name in a message through guards_clean_e (lib/guards.sh), so none of it
+# runs as a GitHub workflow command. That output is on stderr.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -54,7 +59,10 @@ SCRIPT_HELPERS_DIR="${SCRIPT_HELPERS_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
 # shellcheck source=/dev/null
 source "${SCRIPT_HELPERS_DIR}/helpers.sh"
-shlib_import logging help
+shlib_import logging help guards
+
+# shown <text>: a plugin value as it may go into a log_* message.
+shown() { guards_clean_e "$1" 0; }
 
 usage() { show_help "${BASH_SOURCE[0]}"; }
 
@@ -103,7 +111,7 @@ abs_workdir="$(cd "$workdir" && pwd -P)"
 # switched off.
 case "$slug" in
   "" | "." | ".." | */* | -* | .* )
-    log_error "--slug must be a plain directory name, with no '/' and no leading '-' or '.': ${slug}"
+    log_error "--slug must be a plain directory name, with no '/' and no leading '-' or '.': $(shown "$slug")"
     exit 2 ;;
 esac
 
@@ -112,7 +120,7 @@ esac
 # space is not, and headers do carry things like "1.0 beta".
 case "$version" in
   "." | ".." | */* )
-    log_error "--version must not contain a path: ${version}"
+    log_error "--version must not contain a path: $(shown "$version")"
     exit 2 ;;
 esac
 
@@ -179,23 +187,27 @@ if [[ -z "$version" ]]; then
   # A header is plugin input, so it gets the check --version got above.
   case "$version" in
     "." | ".." | */* )
-      log_error "The Version: header is not usable in a file name: ${version}"
+      log_error "The Version: header is not usable in a file name: $(shown "$version")"
       exit 2 ;;
   esac
 fi
-log_info "Building ${slug} ${version}"
+log_info "Building $(shown "$slug") $(shown "$version")"
 
 # ---------------------------------------------------------------------------
 # Toolchain steps, optionally in a container so a laptop needs neither.
 # ---------------------------------------------------------------------------
-run_step() {   # <label> <image-or-empty> <command>
-  local label="$1" image="$2" command="$3"
+# The step's output is printed live through guards_run_untrusted, not
+# captured and replayed: an install that hangs shows where it stopped.
+host_step() { cd "$abs_workdir" && eval "$1"; }   # <command>; runs in a subshell
+
+run_step() {   # <label> <log-prefix> <image-or-empty> <command>
+  local label="$1" prefix="$2" image="$3" command="$4"
   [[ -n "$command" ]] || { log_info "${label}: skipped (no command)"; return 0; }
 
   local rc=0
   if [[ -z "$image" ]]; then
     log_info "${label} (host): ${command}"
-    ( cd "$abs_workdir" && eval "$command" ) || rc=$?
+    guards_run_untrusted "$prefix" host_step "$command" || rc=$?
     step_failed "$label" "$command" "$rc"
     return 0
   fi
@@ -207,7 +219,7 @@ run_step() {   # <label> <image-or-empty> <command>
   [[ -n "$docker_user" ]] && user_args=(-u "$docker_user" -e HOME=/tmp)
   log_info "${label} (${image}): ${command}"
   # bash -c, not -lc: a login shell sources /etc/profile and replaces PATH.
-  docker run --rm -t \
+  guards_run_untrusted "$prefix" docker run --rm -t \
     ${user_args[@]+"${user_args[@]}"} \
     -v "${abs_workdir}":/work -w /work \
     "$image" bash -c "$command" || rc=$?
@@ -225,10 +237,10 @@ step_failed() {   # <label> <command> <rc>
   exit "$3"
 }
 
-run_step "Production dependencies" "$php_image" "$composer_command"
+run_step "Production dependencies" composer "$php_image" "$composer_command"
 
 if [[ -f "${abs_workdir}/package.json" ]]; then
-  run_step "Front-end assets" "$node_image" "$asset_command"
+  run_step "Front-end assets" assets "$node_image" "$asset_command"
 else
   log_info "Front-end assets: skipped (no package.json)"
 fi
@@ -275,7 +287,7 @@ if [[ "$abs_out" == "$abs_workdir"/* ]]; then
 fi
 
 # A trailing slash on the source copies its contents, not the directory.
-rsync -a ${excludes[@]+"${excludes[@]}"} "${abs_workdir}/" "${stage}/"
+guards_run_untrusted rsync rsync -a ${excludes[@]+"${excludes[@]}"} "${abs_workdir}/" "${stage}/"
 
 # ---------------------------------------------------------------------------
 # Symlinks. The staged tree and the zip do not represent them the same way, so
@@ -314,8 +326,9 @@ have_links=0
 while IFS= read -r -d '' link; do
   [[ -n "$link" ]] || continue
   have_links=1
-  rel="${link#"$stage_phys"/}"
-  if ! target="$(readlink "$link")"; then
+  # rel and target are names the plugin chose: cleaned before they are quoted.
+  rel="$(shown "${link#"$stage_phys"/}")"
+  if ! target="$(readlink "$link" 2>/dev/null)"; then
     unsafe_links="${unsafe_links}
   ${rel} (could not be read)"
     continue
@@ -326,15 +339,15 @@ while IFS= read -r -d '' link; do
   esac
   if ! resolved="$(resolve_existing "$candidate")" || [[ -z "$resolved" ]]; then
     unsafe_links="${unsafe_links}
-  ${rel} -> ${target} (points at nothing; zip drops it silently)"
+  ${rel} -> $(shown "$target") (points at nothing; zip drops it silently)"
     continue
   fi
   case "$resolved" in
     "$stage_phys"/*) : ;;
     *) unsafe_links="${unsafe_links}
-  ${rel} -> ${target} (outside the plugin; its content would be copied into the zip)" ;;
+  ${rel} -> $(shown "$target") (outside the plugin; its content would be copied into the zip)" ;;
   esac
-done < <(find "$stage_phys" -type l -print0)
+done < <(guards_run_untrusted --keep-stdout find find "$stage_phys" -type l -print0)
 
 if [[ -n "$unsafe_links" ]]; then
   log_error "Symlinks that cannot be packaged:${unsafe_links}"
@@ -348,11 +361,11 @@ if [[ "$have_links" -eq 1 ]]; then
   log_info "Resolving internal symlinks into regular files"
   rm -rf -- "$stage"
   mkdir -p "$stage"
-  rsync -aL ${excludes[@]+"${excludes[@]}"} "${abs_workdir}/" "${stage}/"
+  guards_run_untrusted rsync rsync -aL ${excludes[@]+"${excludes[@]}"} "${abs_workdir}/" "${stage}/"
 fi
 
-files="$(find "$stage" -type f | wc -l | tr -d ' ')"
-log_info "Staged ${files} file(s) in ${stage}"
+files="$(guards_run_untrusted --keep-stdout find find "$stage" -type f | wc -l | tr -d ' ')"
+log_info "Staged ${files} file(s) in $(shown "$stage")"
 
 # A bash glob, not `ls`: `! ls "$stage"/*.php` is non-zero both when there is
 # no PHP file and when ls itself is unavailable, so on a slim image this
@@ -379,13 +392,14 @@ fi
 if [[ "$make_zip" == "true" ]]; then
   zip_path="${abs_out}/${slug}-${version}.zip"
   rm -f -- "$zip_path"
-  ( cd "$abs_out" && zip -qr "$zip_path" "$slug" )
+  zip_stage() { cd "$abs_out" && zip -qr "$zip_path" "$slug"; }   # runs in a subshell
+  guards_run_untrusted zip zip_stage
   # du prints "4.0K<tab>path". Trimming it here rather than piping through cut
   # keeps one more tool off the dependency list, and a missing one would not
   # have failed the build: inside a command substitution it printed an empty
   # size and carried on.
-  zip_size="$(du -h "$zip_path")"
-  log_info "Wrote ${zip_path} (${zip_size%%[[:space:]]*})"
+  zip_size="$(guards_run_untrusted --keep-stdout du du -h "$zip_path")"
+  log_info "Wrote $(shown "$zip_path") (${zip_size%%[[:space:]]*})"
 fi
 
-log_info "Build complete: ${stage}"
+log_info "Build complete: $(shown "$stage")"

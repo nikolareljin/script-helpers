@@ -26,7 +26,12 @@ cd "$ROOT_DIR" || exit 1
 SCRIPT="scripts/ci_wp_plugin_check.sh"
 failures=0
 note()  { echo "[ci_wp_plugin_check_test] $*"; }
-error() { echo "[ci_wp_plugin_check_test][ERROR] $*" >&2; failures=$((failures+1)); }
+# A failure prints the output under test, hostile lines included. Shown so
+# that none runs as a workflow command in the log of the CI running this test.
+error() {
+  printf '%s\n' "[ci_wp_plugin_check_test][ERROR] $*" | tr '\r' '\n' | sed -e 's/##\[/##?/g' -e '2,$s/^/  | /' >&2
+  failures=$((failures+1))
+}
 
 # 1. No wp invocation may pass --config.
 if grep -n -- 'wp --config' "$SCRIPT" >/dev/null 2>&1; then
@@ -200,6 +205,89 @@ for bad in "--host-port 08" "--db-wait-seconds 09" "--db-wait-seconds 0"; do
     error "$bad: rc $rc, want 2 with 'Invalid value for ${bad%% *}'; output: $out"
   fi
 done
+
+# 8. Text the plugin chose runs no GitHub workflow command. docker is a
+#    stand-in for compose and wp-cli: every call prints the output of
+#    tests/fixtures/hostile_tool.sh (every shape of command, a CR-split line,
+#    a CRLF line, a line on stderr, no final newline), and `wp plugin check`
+#    also prints the report in $STUB_REPORT on stdout.
+#    commands: what a runner would run from $out (see
+#    tests/fixtures/workflow_commands.awk). "BLOCKS: <n>" alone means none.
+commands() { tr '\r' '\n' <<<"$out" | awk -f "$ROOT_DIR/tests/fixtures/workflow_commands.awk"; }
+expect_line() {   # <ERE> <label>
+  if grep -E -- "$1" <<<"$out" >/dev/null; then note "ok: $2"; else error "$2: no line matches [$1] in:"$'\n'"$out"; fi
+}
+hostile="$ROOT_DIR/tests/fixtures/hostile_tool.sh"
+h="$(mktemp -d)"
+mkdir -p "$h/bin" "$h/proj"
+printf 'services:\n  wpcli:\n    image: wordpress:cli\n' > "$h/compose.yml"
+cat > "$h/bin/docker" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  "compose version") exit 0 ;;
+  *--format=json*) bash "$hostile" >&2; cat "\$STUB_REPORT"; exit "\${STUB_CHECK_RC:-0}" ;;
+  *eval-file*) bash "$hostile" >&2; printf '{"checks":{}}\n' ;;
+  *) bash "$hostile" ;;
+esac
+EOF
+chmod +x "$h/bin/docker"
+hostile_run() {   # [extra args...] -> sets out, rc
+  out="$(PATH="$h/bin:$PATH" bash "$SCRIPT" \
+    --compose-file "$h/compose.yml" --plugin-slug "p/p.php" \
+    --plugin-src "$h/proj" --out-dir "$h/out" --db-wait-seconds 1 \
+    --meta-check-script /tmp/meta.php --fail-on-findings true "$@" 2>&1)"; rc=$?
+}
+
+# A report whose FILE header is a hostile name and whose section is not a
+# list: the parse error quotes the name.
+printf 'FILE: ##[error]f.php\n{"not":"a list"}\n' > "$h/report"
+export STUB_REPORT="$h/report"
+GITHUB_ACTIONS=true hostile_run --php-lint-command "bash '$hostile'" --phpcs-warning-command "HOSTILE_RC=1 bash '$hostile'" \
+  --phpunit-command "bash '$hostile'"
+[[ $rc -eq 5 ]] && note "ok: hostile run, CI: an unreadable report exits 5" || error "hostile run, CI: exit $rc, want 5:"$'\n'"$out"
+for prefix in php-lint phpcs phpunit compose wp; do
+  expect_line "^$prefix: ::error::pwned\$" "hostile run, CI: $prefix output has the prefix"
+done
+expect_line '^plugin-check: .*the section for ##\?error\]f\.php is not a list of entries$' "hostile run, CI: a file name in a parse error is inert"
+got="$(commands)"
+if [[ "$got" =~ ^BLOCKS:\ [1-9][0-9]*$ ]]; then
+  note "ok: hostile run, CI: every block is closed and no command is outside one ($got)"
+else
+  error "hostile run, CI: want only BLOCKS: <n>, got [$got] from:"$'\n'"$out"
+fi
+if [[ "$(cat "$h/out/plugin-check.json")" == "$(cat "$h/report")" ]]; then
+  note "ok: the report on stdout of wp reaches plugin-check.json unchanged"
+else
+  error "plugin-check.json is not what wp printed: $(cat "$h/out/plugin-check.json" 2>&1)"
+fi
+if [[ "$(cat "$h/out/meta-check.json")" == '{"checks":{}}' ]]; then
+  note "ok: the meta-check JSON reaches meta-check.json unchanged"
+else
+  error "meta-check.json is not what wp printed: $(cat "$h/out/meta-check.json" 2>&1)"
+fi
+out="$(PATH="$h/bin:$PATH" env -u GITHUB_ACTIONS bash "$SCRIPT" \
+  --compose-file "$h/compose.yml" --plugin-slug "p/p.php" \
+  --plugin-src "$h/proj" --out-dir "$h/out" --db-wait-seconds 1 \
+  --meta-check-script /tmp/meta.php --fail-on-findings true \
+  --php-lint-command "bash '$hostile'" --phpunit-command "bash '$hostile'" 2>&1)"; rc=$?
+got="$(commands)"
+[[ "$got" == "BLOCKS: 0" ]] && note "ok: hostile run, no GITHUB_ACTIONS: no line is a command" \
+  || error "hostile run, no GITHUB_ACTIONS: want [BLOCKS: 0], got [$got] from:"$'\n'"$out"
+expect_line '^wp: ##\?error\]x$' "hostile run: ##[ is broken"
+
+# Exit codes survive the filter: a failing lint command, findings, a clean run.
+GITHUB_ACTIONS=true hostile_run --php-lint-command "HOSTILE_RC=6 bash '$hostile'"
+[[ $rc -eq 6 ]] && note "ok: a failing lint command exits with its own code 6" || error "failing lint: exit $rc, want 6:"$'\n'"$out"
+printf 'FILE: a.php\n[{"line":1,"type":"ERROR","code":"X","message":"::error::m"}]\n' > "$h/report"
+GITHUB_ACTIONS=true hostile_run
+[[ $rc -eq 4 ]] && note "ok: findings exit 4" || error "findings: exit $rc, want 4:"$'\n'"$out"
+expect_line '^plugin-check: Plugin checks reported 1 error\(s\), 0 warning\(s\) across 1 file\(s\)$' "findings: the verdict line is printed"
+printf 'FILE: a.php\n[{"line":1,"type":"WARNING","code":"X","message":"m"}]\n' > "$h/report"
+GITHUB_ACTIONS=true hostile_run
+[[ $rc -eq 0 ]] && note "ok: warnings alone exit 0" || error "warnings alone: exit $rc, want 0:"$'\n'"$out"
+expect_line '^plugin-check: No plugin-check errors detected' "warnings alone: the verdict line is printed"
+unset STUB_REPORT
+rm -rf -- "$h"
 
 if [[ $failures -gt 0 ]]; then
   echo "[ci_wp_plugin_check_test] FAILED ($failures)" >&2

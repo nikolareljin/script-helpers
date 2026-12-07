@@ -19,7 +19,12 @@ cd "$ROOT_DIR" || exit 1
 SCRIPT="scripts/ci_wp_build.sh"
 failures=0
 note()  { echo "[ci_wp_build_test] $*"; }
-error() { echo "[ci_wp_build_test][ERROR] $*" >&2; failures=$((failures+1)); }
+# A failure prints the output under test, hostile lines included. Shown so
+# that none runs as a workflow command in the log of the CI running this test.
+error() {
+  printf '%s\n' "[ci_wp_build_test][ERROR] $*" | tr '\r' '\n' | sed -e 's/##\[/##?/g' -e '2,$s/^/  | /' >&2
+  failures=$((failures+1))
+}
 
 tmp="$(mktemp -d)"
 # Guarded: a subshell inherits this trap. See tests/run_bounded_test.sh.
@@ -548,6 +553,110 @@ if grep -q "BUILT_ASSETS" <<<"$out"; then
 else
   error "the asset build did not run for a plugin with a package.json: $out"
 fi
+
+# ---------------------------------------------------------------------------
+# 6. Plugin text in the log runs no GitHub workflow command.
+# ---------------------------------------------------------------------------
+# commands: what a runner would run from $out (see
+# tests/fixtures/workflow_commands.awk). "BLOCKS: <n>" alone means none.
+commands() { tr '\r' '\n' <<<"$out" | awk -f "$ROOT_DIR/tests/fixtures/workflow_commands.awk"; }
+expect_commands() {   # <expected> <label>
+  local got; got="$(commands)"
+  if [[ "$got" == "$1" ]]; then note "ok: $2"; else error "$2: want [$1], got [$got] from:"$'\n'"$out"; fi
+}
+expect_line() {   # <ERE> <label>
+  if grep -E -- "$1" <<<"$out" >/dev/null; then note "ok: $2"; else error "$2: no line matches [$1] in:"$'\n'"$out"; fi
+}
+# The stand-in prints every shape of command, a CR-split line, a CRLF line, a
+# line on stderr and no final newline, and exits with HOSTILE_RC.
+hostile="$ROOT_DIR/tests/fixtures/hostile_tool.sh"
+
+# The composer step on the host, failing.
+make_plugin "$tmp/h1"
+out="$(GITHUB_ACTIONS=true bash "$SCRIPT" --workdir "$tmp/h1" --out-dir "$tmp/oh1" --zip false \
+        --composer-command "HOSTILE_RC=3 bash '$hostile'" 2>&1)"; rc=$?
+[[ $rc -eq 3 ]] && note "ok: composer output, CI: the step's exit code 3 is kept" || error "composer output, CI: exit $rc, want 3"
+expect_line '^composer: ::error::pwned$' "composer output, CI: every line has the prefix"
+expect_commands "BLOCKS: 1" "composer output, CI: one closed stop-commands block, no command outside it"
+expect_line '\[ERROR\].*Production dependencies failed \(exit 3\)' "composer output, CI: the next message starts its own line"
+out="$(env -u GITHUB_ACTIONS bash "$SCRIPT" --workdir "$tmp/h1" --out-dir "$tmp/oh1" --zip false \
+        --composer-command "HOSTILE_RC=3 bash '$hostile'" 2>&1)"; rc=$?
+expect_commands "BLOCKS: 0" "composer output, no GITHUB_ACTIONS: no line is a command"
+expect_line '^composer: ##\?error\]x$' "composer output: ##[ is broken"
+expect_line '^composer: ::notice::no final newline$' "composer output: the last line is not glued to the next message"
+out="$(env -u GITHUB_ACTIONS bash "$SCRIPT" --workdir "$tmp/h1" --out-dir "$tmp/oh1" --zip false \
+        --composer-command "bash '$hostile'" 2>/dev/null)"
+[[ -z "$out" ]] && note "ok: composer output: nothing on stdout" || error "composer output on stdout: $out"
+
+# The asset step on the host, passing: the build goes on.
+make_plugin "$tmp/h2"
+printf '{"name":"x"}\n' > "$tmp/h2/package.json"
+out="$(GITHUB_ACTIONS=true bash "$SCRIPT" --workdir "$tmp/h2" --out-dir "$tmp/oh2" --zip false \
+        --composer-command '' --asset-command "bash '$hostile'" 2>&1)"; rc=$?
+[[ $rc -eq 0 && -f "$tmp/oh2/h2/my-plugin.php" ]] && note "ok: asset output, CI: the build completes" || error "asset output, CI: exit $rc: $out"
+expect_line '^assets: ::error::pwned$' "asset output, CI: every line has the prefix"
+expect_commands "BLOCKS: 1" "asset output, CI: one closed block; rsync and find, which print nothing, add none"
+
+# Both steps in containers: docker is the stand-in.
+mkdir -p "$tmp/hbin-docker"
+cp "$hostile" "$tmp/hbin-docker/docker"; chmod +x "$tmp/hbin-docker/docker"
+out="$(PATH="$tmp/hbin-docker:$PATH" GITHUB_ACTIONS=true bash "$SCRIPT" --workdir "$tmp/h2" --out-dir "$tmp/oh2d" --zip false \
+        --php-image php:8.3-cli --node-image node:22 2>&1)"; rc=$?
+[[ $rc -eq 0 ]] && note "ok: container output, CI: the build completes" || error "container output, CI: exit $rc: $out"
+expect_line '^composer: ::error::pwned$' "container output, CI: the composer step has the prefix"
+expect_line '^assets: ::error::pwned$' "container output, CI: the asset step has the prefix"
+expect_commands "BLOCKS: 2" "container output, CI: two closed blocks, no command outside them"
+out="$(PATH="$tmp/hbin-docker:$PATH" HOSTILE_RC=9 env -u GITHUB_ACTIONS bash "$SCRIPT" --workdir "$tmp/h2" --out-dir "$tmp/oh2d" --zip false \
+        --php-image php:8.3-cli 2>&1)"; rc=$?
+[[ $rc -eq 9 ]] && note "ok: container output: the step's exit code 9 is kept" || error "container output: exit $rc, want 9"
+expect_commands "BLOCKS: 0" "container output, no GITHUB_ACTIONS: no line is a command"
+
+# rsync and zip name the plugin's files when they fail.
+for tool in rsync zip; do
+  mkdir -p "$tmp/hbin-$tool"
+  cp "$hostile" "$tmp/hbin-$tool/$tool"; chmod +x "$tmp/hbin-$tool/$tool"
+  out="$(PATH="$tmp/hbin-$tool:$PATH" HOSTILE_RC=23 GITHUB_ACTIONS=true bash "$SCRIPT" --workdir "$tmp/h1" --out-dir "$tmp/oh-$tool" \
+          --composer-command '' 2>&1)"; rc=$?
+  [[ $rc -eq 23 ]] && note "ok: $tool output, CI: its exit code 23 is kept" || error "$tool output, CI: exit $rc, want 23: $out"
+  expect_line "^$tool: ::error::pwned\$" "$tool output, CI: every line has the prefix"
+  expect_commands "BLOCKS: 1" "$tool output, CI: one closed block, no command outside it"
+  out="$(PATH="$tmp/hbin-$tool:$PATH" HOSTILE_RC=23 env -u GITHUB_ACTIONS bash "$SCRIPT" --workdir "$tmp/h1" --out-dir "$tmp/oh-$tool" \
+          --composer-command '' 2>&1)"
+  expect_commands "BLOCKS: 0" "$tool output, no GITHUB_ACTIONS: no line is a command"
+done
+
+# A Version: header. '##[' is a command anywhere in a line, and log_info prints
+# with echo -e, which turns '\n\x3a\x3a' in a value into a line starting '::'.
+make_plugin "$tmp/h3" '1.0##[error]v'
+out="$(GITHUB_ACTIONS=true bash "$SCRIPT" --workdir "$tmp/h3" --out-dir "$tmp/oh3" --composer-command '' 2>&1)"; rc=$?
+[[ $rc -eq 0 ]] && note "ok: a version with ##[ still builds" || error "a version with ##[: exit $rc: $out"
+expect_line 'Building h3 1\.0##\?error\]v$' "version header: ##[ is broken"
+expect_commands "BLOCKS: 0" "version header with ##[: no line is a command"
+# shellcheck disable=SC2016  # the backslashes are the test input
+make_plugin "$tmp/h4" '1.0\n\x3a\x3aerror\x3a\x3apwned\n\x23\x23[error]x'
+out="$(GITHUB_ACTIONS=true bash "$SCRIPT" --workdir "$tmp/h4" --out-dir "$tmp/oh4" --composer-command '' 2>&1)"; rc=$?
+[[ $rc -eq 0 ]] && note "ok: a version with backslashes still builds" || error "a version with backslashes: exit $rc: $out"
+expect_line 'Building h4 1\.0\\n\\x3a\\x3aerror\\x3a\\x3apwned\\n\\x23\\x23\[error\]x$' "version header: echo -e escapes stay text"
+expect_commands "BLOCKS: 0" "version header with echo -e escapes: no line is a command"
+if [[ -f "$tmp/oh4/h4-"'1.0\n\x3a\x3aerror\x3a\x3apwned\n\x23\x23[error]x.zip' ]]; then
+  note "ok: the zip keeps the header's version as it is"
+else
+  error "the zip name changed: $(ls "$tmp/oh4")"
+fi
+
+# Symlink names and targets, in the refusal.
+make_plugin "$tmp/h5"
+ln -s /etc/hostname "$tmp/h5/##[error]y"
+ln -s /etc/hostname "$tmp/h5/a"$'\n'"::error::pwned"
+ln -s '/nonexistent/##[error]t' "$tmp/h5/dangling"
+ln -s '/nonexistent/\n\x3a\x3aerror\x3a\x3aescaped' "$tmp/h5/escaped"
+out="$(GITHUB_ACTIONS=true bash "$SCRIPT" --workdir "$tmp/h5" --out-dir "$tmp/oh5" --composer-command '' 2>&1)"; rc=$?
+[[ $rc -eq 1 ]] && note "ok: hostile symlinks are refused with exit 1" || error "hostile symlinks: exit $rc, want 1: $out"
+expect_line '^  ##\?error\]y -> /etc/hostname \(outside the plugin' "symlink name: ##[ is broken"
+expect_line '^  a\?:\?error:\?pwned -> /etc/hostname' "symlink name: a newline is ? and :: is broken"
+expect_line '^  dangling -> /nonexistent/##\?error\]t \(points at nothing' "symlink target: ##[ is broken"
+expect_line '^  escaped -> /nonexistent/\\n\\x3a\\x3aerror\\x3a\\x3aescaped' "symlink target: echo -e escapes stay text"
+expect_commands "BLOCKS: 0" "symlink names and targets: no line is a command"
 
 if [[ $failures -gt 0 ]]; then
   echo "[ci_wp_build_test] FAILED ($failures)" >&2

@@ -19,7 +19,12 @@ cd "$ROOT_DIR" || exit 1
 SCRIPT="scripts/ci_wp_phpunit.sh"
 failures=0
 note()  { echo "[ci_wp_phpunit_test] $*"; }
-error() { echo "[ci_wp_phpunit_test][ERROR] $*" >&2; failures=$((failures+1)); }
+# A failure prints the output under test, hostile lines included. Shown so
+# that none runs as a workflow command in the log of the CI running this test.
+error() {
+  printf '%s\n' "[ci_wp_phpunit_test][ERROR] $*" | tr '\r' '\n' | sed -e 's/##\[/##?/g' -e '2,$s/^/  | /' >&2
+  failures=$((failures+1))
+}
 
 tmp="$(mktemp -d)"
 # Guarded: a subshell inherits this trap. See tests/run_bounded_test.sh.
@@ -445,6 +450,89 @@ if [[ "$rc" != 0 ]] && grep -q "download failed from api.wordpress.org" "$tmp/ou
 else
   error "failed lookup: rc=$rc git='$(cat "$tmp/gitargv")': $(tail -3 "$tmp/out")"
 fi
+rm -f -- "$tmp/bin/curl"
+
+# 13. Text the plugin or upstream chose runs no GitHub workflow command.
+#     commands: what a runner would run from $out (see
+#     tests/fixtures/workflow_commands.awk). "BLOCKS: <n>" alone means none.
+commands() { tr '\r' '\n' <<<"$out" | awk -f "$ROOT_DIR/tests/fixtures/workflow_commands.awk"; }
+expect_commands() {   # <expected> <label>
+  local got; got="$(commands)"
+  if [[ "$got" == "$1" ]]; then note "ok: $2"; else error "$2: want [$1], got [$got] from:"$'\n'"$out"; fi
+}
+expect_line() {   # <ERE> <label>
+  if grep -E -- "$1" <<<"$out" >/dev/null; then note "ok: $2"; else error "$2: no line matches [$1] in:"$'\n'"$out"; fi
+}
+# The stand-in prints every shape of command, a CR-split line, a CRLF line, a
+# line on stderr and no final newline, and exits with HOSTILE_RC.
+hostile="$ROOT_DIR/tests/fixtures/hostile_tool.sh"
+run_args=(--skip-provision true --wp-tests-dir "$tmp/lib" --wp-core-dir "$tmp/core" --workdir "$tmp/proj")
+
+# The test command on the host.
+out="$(GITHUB_ACTIONS=true bash "$SCRIPT" "${run_args[@]}" --test-command "HOSTILE_RC=5 bash '$hostile'" 2>&1)"; rc=$?
+[[ $rc -eq 5 ]] && note "ok: test output, CI: the test command's exit code 5 is kept" || error "test output, CI: exit $rc, want 5"
+expect_line '^phpunit: ::error::pwned$' "test output, CI: every line has the prefix"
+expect_commands "BLOCKS: 1" "test output, CI: one closed stop-commands block, no command outside it"
+out="$(env -u GITHUB_ACTIONS bash "$SCRIPT" "${run_args[@]}" --test-command "bash '$hostile'" 2>&1)"; rc=$?
+[[ $rc -eq 0 ]] && note "ok: test output: a passing run exits 0" || error "test output: exit $rc, want 0"
+expect_commands "BLOCKS: 0" "test output, no GITHUB_ACTIONS: no line is a command"
+expect_line '^phpunit: ##\?error\]x$' "test output: ##[ is broken"
+expect_line '^phpunit: ::notice::no final newline$' "test output: the last line ends with a newline"
+out="$(env -u GITHUB_ACTIONS bash "$SCRIPT" "${run_args[@]}" --test-command "bash '$hostile'" 2>/dev/null)"
+[[ -z "$out" ]] && note "ok: test output: nothing on stdout" || error "test output on stdout: $out"
+# A test command of several steps stops at the first failure, as before.
+out="$(env -u GITHUB_ACTIONS bash "$SCRIPT" "${run_args[@]}" --test-command "false; echo second-step" 2>&1)"; rc=$?
+if [[ $rc -eq 1 && "$out" != *"phpunit: second-step"* ]]; then
+  note "ok: a test command stops at its first failing step"
+else
+  error "a test command ran on after a failing step (exit $rc): $out"
+fi
+
+# The test command in a container: docker is the stand-in.
+mkdir -p "$tmp/hbin-docker"
+cp "$hostile" "$tmp/hbin-docker/docker"; chmod +x "$tmp/hbin-docker/docker"
+out="$(PATH="$tmp/hbin-docker:$PATH" HOSTILE_RC=6 GITHUB_ACTIONS=true bash "$SCRIPT" "${run_args[@]}" \
+        --php-image php:8.3-cli --db-host db.example --test-command 'true' 2>&1)"; rc=$?
+[[ $rc -eq 6 ]] && note "ok: container test output, CI: exit code 6 is kept" || error "container test output, CI: exit $rc, want 6"
+expect_line '^phpunit: ::error::pwned$' "container test output, CI: every line has the prefix"
+expect_commands "BLOCKS: 1" "container test output, CI: one closed block, no command outside it"
+out="$(PATH="$tmp/hbin-docker:$PATH" env -u GITHUB_ACTIONS bash "$SCRIPT" "${run_args[@]}" \
+        --php-image php:8.3-cli --db-host db.example --test-command 'true' 2>&1)"
+expect_commands "BLOCKS: 0" "container test output, no GITHUB_ACTIONS: no line is a command"
+
+# git, when the clone fails: it names the remote's refs.
+mkdir -p "$tmp/hbin-git"
+cp "$hostile" "$tmp/hbin-git/git"; chmod +x "$tmp/hbin-git/git"
+out="$(PATH="$tmp/hbin-git:$PATH" HOSTILE_RC=128 GITHUB_ACTIONS=true bash "$SCRIPT" "${wp_args[@]}" --wp-version "$pinned_tag" 2>&1)"; rc=$?
+[[ $rc -eq 1 ]] && note "ok: git output, CI: a failed clone exits 1" || error "git output, CI: exit $rc, want 1"
+expect_line '^git: ::error::pwned$' "git output, CI: every line has the prefix"
+expect_line '\[ERROR\].*Could not clone wordpress-develop' "git output, CI: the next message starts its own line"
+expect_commands "BLOCKS: 1" "git output, CI: one closed block, no command outside it"
+
+# A tag name from upstream is printed before it is checked. log_warn prints
+# with echo -e, which turns '\n\x3a\x3a' in a value into a line starting '::'.
+cat > "$tmp/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+[[ "$1" == --version ]] && { echo "curl 8.5.0 (stub)"; exit 0; }
+out=""
+while [[ $# -gt 0 ]]; do [[ "$1" == -o ]] && out="$2"; shift; done
+[[ -n "$out" ]] || exit 23
+printf '%s\n' "$STUB_LATEST" > "$out"
+EOF
+chmod +x "$tmp/bin/curl"
+: > "$tmp/gitargv"
+for answer in '##[error]x' '7\\n\\x3a\\x3aerror\\x3a\\x3apwned \\x23\\x23[error]y'; do
+  out="$(PATH="$tmp/bin:$PATH" STUB_LATEST="{\"offers\":[{\"current\":\"$answer\"}]}" GITHUB_ACTIONS=true bash "$SCRIPT" "${wp_args[@]}" \
+          --wp-version latest --wp-pins "$tmp/empty_pins.tsv" --allow-unpinned-wp true 2>&1)"; rc=$?
+  if [[ $rc -eq 1 && ! -s "$tmp/gitargv" ]]; then
+    note "ok: upstream tag [$(tr -d '#' <<<"$answer")]: exit 1 before any clone"
+  else
+    error "upstream tag [$answer]: exit $rc, git='$(cat "$tmp/gitargv")'"
+  fi
+  expect_line 'comes from upstream' "upstream tag: the warning is printed"
+  expect_commands "BLOCKS: 0" "upstream tag: no line is a command"
+done
+expect_line "'7\\\\n\\\\x3a\\\\x3aerror\\\\x3a\\\\x3apwned \\\\x23\\\\x23\\[error\\]y' is not a release tag" "upstream tag: echo -e escapes stay text"
 rm -f -- "$tmp/bin/curl"
 
 if [[ $failures -gt 0 ]]; then
