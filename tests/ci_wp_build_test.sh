@@ -625,6 +625,29 @@ for tool in rsync zip; do
   expect_commands "BLOCKS: 0" "$tool output, no GITHUB_ACTIONS: no line is a command"
 done
 
+# The same tools when they work and only warn: each stand-in prints the hostile
+# text on stderr, then runs the real tool. An internal symlink makes the
+# second rsync run. Six calls: find, rsync, find, rsync, zip, du.
+mkdir -p "$tmp/hbin-noisy"
+for tool in find rsync zip du; do
+  real="$(command -v "$tool")"
+  printf '#!/usr/bin/env bash\nbash %q >&2 </dev/null\nexec %q "$@"\n' "$hostile" "$real" > "$tmp/hbin-noisy/$tool"
+  chmod +x "$tmp/hbin-noisy/$tool"
+done
+make_plugin "$tmp/h6"
+ln -s includes/thing.php "$tmp/h6/alias.php"
+out="$(PATH="$tmp/hbin-noisy:$PATH" GITHUB_ACTIONS=true bash "$SCRIPT" --workdir "$tmp/h6" --out-dir "$tmp/oh6" --composer-command '' 2>&1)"; rc=$?
+if [[ $rc -eq 0 && -f "$tmp/oh6/h6-1.2.3.zip" && -f "$tmp/oh6/h6/alias.php" && ! -L "$tmp/oh6/h6/alias.php" ]]; then
+  note "ok: noisy find, rsync, zip and du, CI: the package is built and the symlink resolved"
+else
+  error "noisy tools, CI: exit $rc: $out"
+fi
+expect_commands "BLOCKS: 6" "noisy find, rsync, zip and du, CI: six closed blocks, no command outside them"
+expect_line 'Staged 3 file\(s\) in ' "noisy find: its stdout is still counted"
+expect_line 'Wrote .*h6-1\.2\.3\.zip \([0-9.]+[A-Za-z]*\)$' "noisy du: its stdout is still the size"
+out="$(PATH="$tmp/hbin-noisy:$PATH" env -u GITHUB_ACTIONS bash "$SCRIPT" --workdir "$tmp/h6" --out-dir "$tmp/oh6" --composer-command '' 2>&1)"
+expect_commands "BLOCKS: 0" "noisy find, rsync, zip and du, no GITHUB_ACTIONS: no line is a command"
+
 # A Version: header. '##[' is a command anywhere in a line, and log_info prints
 # with echo -e, which turns '\n\x3a\x3a' in a value into a line starting '::'.
 make_plugin "$tmp/h3" '1.0##[error]v'

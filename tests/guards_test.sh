@@ -234,6 +234,31 @@ expect_eq "run: a missing command is 127" "rc=127" "$out"
 out="$(printf 'from stdin\n' | guards_run_untrusted tool cat 2>&1)"
 expect_eq "run: stdin reaches the command" "tool: from stdin" "$out"
 
+# The call returns when the command does, not when a process it left behind
+# closes the pipe (`server & run-tests`).
+# shellcheck disable=SC2317  # called through guards_run_untrusted
+leaves_child() { sleep 60 & echo "$!" > "$tmp/child.pid"; echo "started"; }
+SECONDS=0
+guards_run_untrusted tool leaves_child 2> "$tmp/child.err"; rc=$?
+took=$SECONDS
+kill "$(cat "$tmp/child.pid")" 2>/dev/null
+if [[ $rc -eq 0 && $took -lt 30 ]]; then ok "run: does not wait for a background process of the command (${took}s)"; else error "run: rc $rc after ${took}s with a background process"; fi
+expect_eq "run: and prints what the command printed" "tool: started" "$(cat "$tmp/child.err")"
+# The line that tells the reader the command ended is never printed, and it
+# costs no empty line and eats none.
+# shellcheck disable=SC2317  # called through guards_run_untrusted
+blank_lines() { printf 'a\n\nb\n\n\n'; }
+expect_eq "run: empty lines are kept, none added" "tool: a${nl}tool: ${nl}tool: b${nl}tool: ${nl}tool: " "$(guards_run_untrusted tool blank_lines 2>&1)"
+for opts in "set -euo pipefail" "set +e"; do
+  out="$( (eval "$opts"; HOSTILE_RC=7 guards_run_untrusted tool bash "$hostile"; HOSTILE_RC=7 guards_run_untrusted --keep-stdout tool bash "$hostile" >/dev/null) 2>&1 )"
+  stray="$(grep -v '^tool: ' <<<"$out" || true)"
+  if [[ -n "$out" && -z "$stray" ]]; then
+    ok "run: the end line is not printed, with a failing command ($opts)"
+  else
+    error "run: a line without the prefix ($opts): [$stray] in: $out"
+  fi
+done
+
 # --keep-stdout: stdout byte for byte, stderr as inert text.
 bash "$hostile" > "$tmp/raw.out" 2>/dev/null
 HOSTILE_RC=3 guards_run_untrusted --keep-stdout tool bash "$hostile" > "$tmp/kept.out" 2> "$tmp/kept.err"; rc=$?

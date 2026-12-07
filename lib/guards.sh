@@ -280,34 +280,59 @@ guards_clean_e() {
 # Usage: _guards_token; prints a new stop-commands token when GITHUB_ACTIONS
 # is set, else nothing.
 _guards_token() {
-  local token
   [[ -n "${GITHUB_ACTIONS:-}" ]] || return 0
+  _guards_random
+}
+
+# Usage: _guards_random; prints 32 random hex digits (a weaker value without
+# od or /dev/urandom).
+_guards_random() {
+  local token
   token="$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')" || token=""
   [[ "$token" =~ ^[0-9a-f]{32}$ ]] || token="guards$$x$RANDOM$RANDOM$RANDOM$RANDOM"
   printf '%s' "$token"
 }
 
-# Usage: _guards_neutral <prefix> [token] < text; prints stdin so that no line
-# is a workflow command: a CR before the LF is dropped, any other CR starts a
-# new line, every line starts with '<prefix>: ', '##[' becomes '##?' and the
-# last line ends with a newline. With a token the lines sit between
+# Usage: _guards_neutral <prefix> [token] [end] < text; prints stdin so that
+# no line is a workflow command: a CR before the LF is dropped, any other CR
+# starts a new line, every line starts with '<prefix>: ', '##[' becomes '##?'
+# and the last line ends with a newline. With a token the lines sit between
 # '::stop-commands::<token>' and '::<token>::', and both are printed only
 # when there is at least one line.
+# With <end>, reading stops at a line equal to it, and an empty line right
+# before it is not printed: guards_run_untrusted writes '\n<end>\n' when the
+# command returns, so the wait is for the command, not for a process it left
+# running with the pipe open.
 # A bash loop, not awk: mawk reads a pipe in blocks, so the output of a
 # running tool would show only when the tool ends.
 _guards_neutral() {
-  local p="$1: " token="${2:-}" line cr=$'\r' nl open=0
+  local p="$1: " token="${2:-}" end="${3:-}" line cr=$'\r' nl open=0 held=0
   nl=$'\n'"$p"
   while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ -n "$end" ]]; then
+      if [[ "$line" == "$end" ]]; then held=0; break; fi
+      # An empty line waits for the next one: it may be the one before <end>.
+      if [[ -z "$line" && $held -eq 0 ]]; then held=1; continue; fi
+    fi
     if [[ $open -eq 0 ]]; then
       open=1
       [[ -z "$token" ]] || printf '::stop-commands::%s\n' "$token"
+    fi
+    if [[ $held -eq 1 ]]; then
+      printf '%s\n' "$p"
+      if [[ -n "$line" ]]; then held=0; else continue; fi
     fi
     # Tested first: a substitution on every line halves the throughput.
     case "$line" in *"$cr"*) line="${line%"$cr"}"; line="${line//$cr/$nl}" ;; esac
     case "$line" in *'##['*) line="${line//##\[/##?}" ;; esac
     printf '%s%s\n' "$p" "$line"
   done
+  # The input ended without <end> (the command's shell was killed).
+  if [[ $held -eq 1 ]]; then
+    [[ $open -eq 1 || -z "$token" ]] || printf '::stop-commands::%s\n' "$token"
+    open=1
+    printf '%s\n' "$p"
+  fi
   [[ $open -eq 0 || -z "$token" ]] || printf '::%s::\n' "$token"
   return 0
 }
@@ -358,9 +383,12 @@ guards_log_untrusted() {
 # stopped, and a cancelled job keeps what was printed.
 # The command runs in a subshell, with `set -e` as the caller has it; its
 # output is a pipe, not a terminal. --keep-stdout uses file descriptor 3.
+# The call returns when the command does. A process it left in the background
+# is not waited for; what that prints later is not shown, and its next write
+# to the pipe fails.
 # Returns: the command's exit code; 2 on a bad prefix or no command.
 guards_run_untrusted() {
-  local keep=0 prefix token had_e=0
+  local keep=0 prefix token end had_e=0 rc=0
   local st=()
   if [[ "${1:-}" == "--keep-stdout" ]]; then keep=1; shift; fi
   prefix="${1:-}"
@@ -370,19 +398,28 @@ guards_run_untrusted() {
   shift
   if [[ $# -eq 0 ]]; then _guards_err "guards_run_untrusted: no command"; return 2; fi
   token="$(_guards_token)"
+  # The command's subshell writes this line when it exits, and the reader
+  # stops there. Without it the pipeline ends only when every process the
+  # command started has closed the pipe: `server & run-tests` would hold the
+  # caller until the server stops.
+  end="guards-end-$(_guards_random)"
   # errexit is off for the pipeline: with it a failing command would end the
   # caller before its code is read from PIPESTATUS. The command's subshell
-  # gets errexit back.
+  # gets errexit back, in a subshell of its own: the brace group around it
+  # writes <end> also when errexit ended the command. Not an EXIT trap: bash
+  # 3.2 runs none for a brace group in a pipeline, and on an errexit exit
+  # bash 5 runs it after it restored the redirections, so on the wrong fd.
   case "$-" in *e*) had_e=1 ;; esac
   set +e
   if [[ $keep -eq 1 ]]; then
     {
-      { [[ $had_e -eq 0 ]] || set -e; "$@"; } 2>&1 1>&3 3>&- \
-        | _guards_neutral "$prefix" "$token" >&2 3>&-
+      { ( [[ $had_e -eq 0 ]] || set -e; "$@" ); rc=$?; printf '\n%s\n' "$end" >&2; exit "$rc"; } 2>&1 1>&3 3>&- \
+        | _guards_neutral "$prefix" "$token" "$end" >&2 3>&-
       st=("${PIPESTATUS[@]}")
     } 3>&1
   else
-    { [[ $had_e -eq 0 ]] || set -e; "$@"; } 2>&1 | _guards_neutral "$prefix" "$token" >&2
+    { ( [[ $had_e -eq 0 ]] || set -e; "$@" ); rc=$?; printf '\n%s\n' "$end" >&2; exit "$rc"; } 2>&1 \
+      | _guards_neutral "$prefix" "$token" "$end" >&2
     st=("${PIPESTATUS[@]}")
   fi
   [[ $had_e -eq 0 ]] || set -e

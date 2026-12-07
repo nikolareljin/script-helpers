@@ -509,6 +509,22 @@ expect_line '^git: ::error::pwned$' "git output, CI: every line has the prefix"
 expect_line '\[ERROR\].*Could not clone wordpress-develop' "git output, CI: the next message starts its own line"
 expect_commands "BLOCKS: 1" "git output, CI: one closed block, no command outside it"
 
+# cp, when it works and only warns: the stand-in prints the hostile text on
+# stderr, then runs the real cp. Provisioning calls it for the test library,
+# for core and for the config sample.
+mkdir -p "$tmp/hbin-cp"
+printf '#!/usr/bin/env bash\nbash %q >&2 </dev/null\nexec %q "$@"\n' "$hostile" "$(command -v cp)" > "$tmp/hbin-cp/cp"
+chmod +x "$tmp/hbin-cp/cp"
+rm -f -- "$tmp/wplib/wp-tests-config.php"
+out="$(PATH="$tmp/hbin-cp:$tmp/bin:$PATH" GITHUB_ACTIONS=true bash "$SCRIPT" "${wp_args[@]}" --wp-version "$pinned_tag" 2>&1)"; rc=$?
+if [[ $rc -eq 0 && -f "$tmp/wplib/wp-tests-config.php" && -f "$tmp/wplib/includes/functions.php" && -f "$tmp/wpcore/index.php" ]]; then
+  note "ok: noisy cp, CI: the library and core are provisioned"
+else
+  error "noisy cp, CI: exit $rc: $out"
+fi
+expect_line '^cp: ::error::pwned$' "noisy cp, CI: every line has the prefix"
+expect_commands "BLOCKS: 3" "noisy cp, CI: three closed blocks, no command outside them"
+
 # A tag name from upstream is printed before it is checked. log_warn prints
 # with echo -e, which turns '\n\x3a\x3a' in a value into a line starting '::'.
 cat > "$tmp/bin/curl" <<'EOF'

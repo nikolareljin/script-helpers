@@ -403,7 +403,7 @@ else
   # than dropped. Values arrive as environment and are escaped for a PHP
   # single-quoted string: the sample writes them between single quotes, so a
   # password containing one ends the string early and the config stops parsing.
-  cp -- "${root}/wp-tests-config-sample.php" "${wp_tests_dir}/wp-tests-config.php"
+  guards_run_untrusted cp cp -- "${root}/wp-tests-config-sample.php" "${wp_tests_dir}/wp-tests-config.php"
   WP_CORE_DIR="$config_core_dir" \
   WP_DB_NAME="$db_name" \
   WP_DB_USER="$db_user" \
