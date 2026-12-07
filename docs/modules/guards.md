@@ -118,4 +118,4 @@ echo "Checking $(guards_clean "$slug")"
   - Purpose: Print the files on stderr so that no line is a workflow command: CR becomes LF, every line starts with `prefix: `, `##[` becomes `##?`, and the last line ends with a newline. When `GITHUB_ACTIONS` is set the block sits between `::stop-commands::<token>` and `::<token>::`; the token is 32 random hex digits, new on every call, and the closing line is always a line of its own. A missing, unreadable or empty file is skipped; when all are, nothing is printed.
   - Args: `prefix` is letters, digits, space, `.`, `_` and `-`, starting with a letter or digit.
   - Returns: 0; 2 on a bad prefix. A log that cannot be read is not an error.
-  - Dependencies: `awk`, `tr`, `cat`; `od` and `/dev/urandom` for the token.
+  - Dependencies: `awk`, `tr`; `od` and `/dev/urandom` for the token.

@@ -295,9 +295,12 @@ guards_log_untrusted() {
     printf '::stop-commands::%s\n' "$token" >&2
   fi
   # awk, not sed: it ends the last line with a newline when the log does not,
-  # so the caller's next line is never glued to untrusted text.
-  cat -- "${files[@]}" 2>/dev/null | tr '\r' '\n' \
-    | LC_ALL=C awk -v p="$prefix: " '{ gsub(/##\[/, "##?"); print p $0 }' >&2 || true
+  # so neither the next file nor the caller's next line is glued to
+  # untrusted text.
+  for f in "${files[@]}"; do
+    tr '\r' '\n' < "$f" 2>/dev/null \
+      | LC_ALL=C awk -v p="$prefix: " '{ gsub(/##\[/, "##?"); print p $0 }'
+  done >&2 || true
   [[ -z "$token" ]] || printf '\n::%s::\n' "$token" >&2
   return 0
 }

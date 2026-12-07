@@ -186,6 +186,7 @@ out="$(GITHUB_ACTIONS=true guards_log_untrusted tool "$tmp/empty.log" "$tmp/no-s
 expect_eq "log: empty and missing files print nothing" "0:" "$rc:$out"
 out="$(GITHUB_ACTIONS=true guards_log_untrusted tool "$tmp/empty.log" "$tmp/hostile.log" "$tmp/guess.log" 2>&1)"
 expect_eq "log: several files in one block" "BLOCKS: 1" "$(commands "$out")"
+if grep -Fx "tool: ::notice::no final newline" <<<"$out" >/dev/null; then ok "log: a file without a final newline is not glued to the next"; else error "log: files glued: $out"; fi
 for bad in "" "::x" "a/b" "a&b" "-n" "a${nl}b"; do
   out="$(guards_log_untrusted "$bad" "$tmp/hostile.log" 2>&1)"; rc=$?
   if [[ $rc -eq 2 && "$out" != *pwned* ]]; then ok "log: bad prefix [$(guards_clean "$bad")] refused"; else error "log: bad prefix [$bad]: rc $rc: $out"; fi
