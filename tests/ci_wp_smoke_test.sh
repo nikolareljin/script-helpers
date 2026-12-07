@@ -562,6 +562,8 @@ bad() {          # <pattern> <label> <arguments...>
   if [[ -e "$tmp/rec/docker.log" ]]; then error "$label: docker was called: $(cat "$tmp/rec/docker.log")"; fi
 }
 bad 'unknown option: --bogus' "unknown option" "${ARGS[@]}" --bogus
+bad 'unknown option: --x:\?error:\?y$' "a workflow command in an argument is broken in the message" "${ARGS[@]}" --x::error::y
+bad '--dir not found: /no:\?add-mask:\?where$' "a workflow command in --dir is broken in the message" --dir /no::add-mask::where
 bad 'needs a value' "an option without its value" "${ARGS[@]}" --wp-image
 bad 'invalid level' "bad --level" "${ARGS[@]}" --level loud
 bad 'invalid level' "bad --rule-level" "${ARGS[@]}" --rule-level smoke.rest=loud
