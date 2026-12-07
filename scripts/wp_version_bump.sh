@@ -103,7 +103,7 @@ cleanup() {
   for p in "${pending[@]+"${pending[@]}"}"; do rm -f -- "$p"; done
   rm -rf -- "$tmp"
 }
-trap cleanup EXIT
+trap 'if [[ ${BASHPID-$$} == "$$" ]]; then cleanup; fi' EXIT
 
 # ------------------------------------------------------------ main file
 if [[ -z "$main_file" ]]; then
