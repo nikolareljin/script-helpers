@@ -66,8 +66,9 @@ CI_DEFAULT_BASH32_IMAGE="${CI_DEFAULT_BASH32_IMAGE:-bash}"
 CI_DEFAULT_WP_CLI_IMAGE="${CI_DEFAULT_WP_CLI_IMAGE:-wordpress:cli-2.12-php8.3}"
 
 # -- WordPress and MariaDB (the real WordPress cases of tests/ci_wp_block_asset_deps_test.sh) --
-# The floor is the last WordPress without the react-jsx-runtime script handle;
-# the other is the first with it. The cases run only when all are pulled.
+# The floor is a WordPress 6.5, which has no react-jsx-runtime script handle;
+# the other is a 6.6, the first release line with it. The cases run only when
+# all are pulled.
 CI_DEFAULT_WP_TEST_FLOOR_IMAGE="${CI_DEFAULT_WP_TEST_FLOOR_IMAGE:-wordpress:6.5.5-php8.3-apache}"
 CI_DEFAULT_WP_TEST_IMAGE="${CI_DEFAULT_WP_TEST_IMAGE:-wordpress:6.6.2-php8.3-apache}"
 CI_DEFAULT_WP_TEST_DB_IMAGE="${CI_DEFAULT_WP_TEST_DB_IMAGE:-mariadb:10.11}"

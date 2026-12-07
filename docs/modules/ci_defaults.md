@@ -46,7 +46,7 @@ The image `scripts/ci_wp_make_pot.sh` runs `wp i18n make-pot` in when `wp` is no
 - `CI_DEFAULT_WP_TEST_IMAGE` (default: `wordpress:6.6.2-php8.3-apache`)
 - `CI_DEFAULT_WP_TEST_DB_IMAGE` (default: `mariadb:10.11`)
 
-The images of the real WordPress cases in `tests/ci_wp_block_asset_deps_test.sh`, with `CI_DEFAULT_WP_CLI_IMAGE`: the last WordPress without the `react-jsx-runtime` script handle and the first with it. The cases run only when every image is already pulled.
+The images of the real WordPress cases in `tests/ci_wp_block_asset_deps_test.sh`, with `CI_DEFAULT_WP_CLI_IMAGE`: a WordPress 6.5, which has no `react-jsx-runtime` script handle, and a 6.6, the first release line with it. The cases run only when every image is already pulled.
 
 ### Gitleaks
 - `CI_DEFAULT_GITLEAKS_VERSION` (default: `v8.30.1`)
