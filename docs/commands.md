@@ -1654,6 +1654,51 @@ Example:
   scripts/ci_wp_build.sh --workdir . --out-dir build
 ```
 
+### `scripts/ci_wp_make_pot.sh`
+
+Generate a WordPress plugin POT with stable headers, so an unchanged tree gives an unchanged file.
+
+```text
+Usage: scripts/ci_wp_make_pot.sh --slug <slug> --name <name> --bugs-url <url> [options]
+  --slug <slug>             Plugin slug and text domain.
+  --name <name>             Product name, used for Project-Id-Version.
+  --bugs-url <url>          http(s) URL for Report-Msgid-Bugs-To.
+  --dir <path>              Plugin source directory (default: the current directory).
+  --pot <path>              POT to write (default: <dir>/languages/<slug>.pot). Must
+                            end in .pot, have no .. parts and resolve inside --dir.
+  --exclude <list>          Comma-separated paths for wp i18n make-pot --exclude,
+                            added to wp-cli's own defaults. Repeatable.
+  --min-strings <N>         Fewest strings the new POT needs before it replaces the
+                            old one (default: 10; 0 turns the check off).
+  --runner <auto|wp|docker> Where wp-cli runs (default: auto: wp on PATH, else docker).
+  --image <image>           wp-cli image for --runner docker (default:
+                            CI_DEFAULT_WP_CLI_IMAGE from lib/ci_defaults.sh).
+  --level <error|warn|off>  Level for every rule not set by id.
+  --rule-level <id=level>   Level for one rule. Repeatable.
+  --config <file>           Rule levels file (default: .wp-guards.yml in the current
+                            directory).
+  -h, --help                Show this help message.
+```
+
+Exit codes:
+
+```text
+0  The POT is up to date or was replaced; no error-level rule failed (also -h/--help).
+1  An error-level rule failed; the POT was not replaced.
+2  Bad arguments: unknown option, an option without its value, a missing
+--slug, --name or --bugs-url, a bad slug, name, URL, number or level, a
+missing --dir, a bad --pot or one outside --dir, or a --dir docker cannot mount.
+3  The POT could not be generated: neither wp nor docker is available, or
+wp i18n make-pot failed or wrote no POT, or the POT could not be
+written. No level lowers this.
+```
+
+Example:
+
+```text
+  scripts/ci_wp_make_pot.sh --slug my-plugin --name "My Plugin" --bugs-url https://github.com/me/my-plugin/issues
+```
+
 ### `scripts/ci_wp_phpunit.sh`
 
 Run a WordPress plugin's PHPUnit tests against the WordPress test suite, in CI or locally.
