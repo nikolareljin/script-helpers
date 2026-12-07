@@ -14,6 +14,13 @@ Two kinds of runner:
   local use. They exit 1 under `CI=true`. The `local_test_*.sh` scripts run the
   same checks on the host, and the git hooks call them.
 
+The checked project is untrusted input to both kinds. What its tools print
+(installs, builds, tests, docker compose, scanners) goes to stderr while the
+step runs, each line behind a prefix such as `test: `, `gradle: ` or
+`phpunit: `, and no line of it runs as a GitHub workflow command (see
+[guards](modules/guards.md#untrusted-text)). Exit codes and report files are
+as before. `ci_gitleaks_report.sh` runs no tool and prints only its own lines.
+
 | Stack | Scripts | Guide |
 |---|---|---|
 | WordPress | `ci_wp_build.sh`, `ci_wp_verify_dist.sh`, `wp_version_bump.sh`, `ci_wp_release_gate.sh`, `ci_wp_make_pot.sh`, `ci_wp_plugin_meta_check.sh`, `ci_wp_block_asset_deps.sh`, `ci_wp_phpunit.sh`, `ci_wp_plugin_check.sh` | [below](#wordpress) |
