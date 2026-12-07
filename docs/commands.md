@@ -1776,6 +1776,46 @@ ENVIRONMENT:
   PLUGIN_CHECK_RETRY_DELAY       Seconds before retry n is n x this, 0-999 (default: 5).
 ```
 
+### `scripts/ci_wp_release_gate.sh`
+
+Check that every version source of a WordPress plugin matches the release branch or tag.
+
+```text
+Usage: scripts/ci_wp_release_gate.sh (--version <X.Y.Z> | --ref <ref>) [options]
+  --version <X.Y.Z>         Release version. A leading v is dropped (v1.2.3 is 1.2.3).
+  --ref <ref>               Branch or tag to take it from: release/1.2.3, v1.2.3,
+                            refs/tags/1.2.3, refs/heads/release/v1.2.3.
+  --workdir <dir>           Plugin directory (default: .).
+  --main-file <file>        Main plugin file (see wp_version_bump.sh).
+  --readme <file>           Readme (default: readme.txt, any case).
+  --no-readme               The plugin has no readme: skip Stable tag: and the
+                            readme changelog and upgrade notice rules.
+  --version-constant <NAME> PHP constant that must hold the version too.
+  --constant-file <file>    File that defines it (default: the main file).
+  --changelog <file>        Changelog, relative to --workdir (default: CHANGELOG.md).
+  --allow-trunk             Accept "Stable tag: trunk".
+  --level <error|warn|off>  Level for every rule not set by id.
+  --rule-level <id=level>   Level for one rule. Repeatable.
+  --config <file>           Rule levels file (default: .wp-guards.yml in the current directory).
+  -h, --help                Show this help message.
+```
+
+Exit codes:
+
+```text
+0  Every error-level rule passed (also -h/--help).
+1  An error-level rule failed, or the version sources could not be read.
+2  Bad arguments: unknown option, an option without its value, neither or both
+of --version and --ref, a version that is not X.Y.Z[-pre], a bad level,
+a missing --workdir, or awk missing.
+```
+
+Example:
+
+```text
+  scripts/ci_wp_release_gate.sh --ref "$GITHUB_HEAD_REF" --version-constant MY_PLUGIN_VERSION
+```
+
 ### `scripts/ci_wp_verify_dist.sh`
 
 Verify a built WordPress plugin payload (directory or zip) before it ships.
@@ -3310,6 +3350,48 @@ Usage:
 ```
 
 Exit codes: 0 clean, 1 problems found (listed), 2 usage.
+
+### `scripts/wp_version_bump.sh`
+
+Bump a WordPress plugin version in every place it is kept, or print where it is kept.
+
+```text
+Usage: scripts/wp_version_bump.sh (--bump <major|minor|patch|X.Y.Z> | --show) [options]
+  --bump <part|version>     major, minor or patch of the current Version:, or an
+                            explicit X.Y.Z (a pre-release such as 1.2.0-beta.1 too).
+  --show                    Print every version source found, one per line:
+                            kind<TAB>file<TAB>line<TAB>value. line is "-" when a
+                            required source was not found. Writes nothing.
+  --workdir <dir>           Plugin directory (default: .).
+  --main-file <file>        Main plugin file, relative to --workdir (default:
+                            <dir name>.php, else the only root *.php with a
+                            "Plugin Name:" header).
+  --readme <file>           Readme, relative to --workdir (default: readme.txt, any case).
+  --no-readme               The plugin has no readme; skip Stable tag:.
+  --version-constant <NAME> Also keep the PHP constant NAME, as define('NAME', 'X')
+                            or const NAME = 'X'.
+  --constant-file <file>    File that defines the constant (default: the main file).
+  --dry-run                 Print what would change; write nothing.
+  -h, --help                Show this help message.
+```
+
+Exit codes:
+
+```text
+0  Bumped (or nothing to change), or --show printed the sources (also -h/--help).
+1  A source is missing, holds more than one version, disagrees with Version:
+on a major/minor/patch bump, is a symlink, is not plain text (NUL bytes), or
+a file could not be written. Nothing is written when any check fails.
+2  Bad arguments: unknown option, an option without its value, neither or both
+of --bump and --show, a bad version or constant name, a missing --workdir,
+or awk missing.
+```
+
+Example:
+
+```text
+  scripts/wp_version_bump.sh --bump minor --version-constant MY_PLUGIN_VERSION
+```
 
 ### `ps/scripts/generate-android-keystore.ps1`
 

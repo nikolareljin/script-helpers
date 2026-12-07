@@ -16,7 +16,7 @@ Two kinds of runner:
 
 | Stack | Scripts | Guide |
 |---|---|---|
-| WordPress | `ci_wp_build.sh`, `ci_wp_verify_dist.sh`, `ci_wp_phpunit.sh`, `ci_wp_plugin_check.sh` | [below](#wordpress) |
+| WordPress | `ci_wp_build.sh`, `ci_wp_verify_dist.sh`, `wp_version_bump.sh`, `ci_wp_release_gate.sh`, `ci_wp_phpunit.sh`, `ci_wp_plugin_check.sh` | [below](#wordpress) |
 | Laravel and PHP | `ci_laravel.sh`, `local_test_php.sh` | [Usage](usage.md#reusable-workflow-helper-scripts) |
 | Pimcore | `ci_pimcore_bundle_check.sh` | [below](#pimcore) |
 | Django | `ci_django.sh` | [Usage](usage.md#reusable-workflow-helper-scripts) |
@@ -105,6 +105,59 @@ scripts/ci_wp_verify_dist.sh --dir build/my-plugin --allow-entry vendor --min-po
 Exit codes: 0 every error-level rule passed; 1 an error-level rule failed or
 the size limit was exceeded; 2 bad arguments, a missing input, or `unzip`
 missing.
+
+### Bump the version: `wp_version_bump.sh`
+
+Sets the version in every place a plugin keeps it: the main file `Version:`
+header, readme `Stable tag:`, an optional PHP constant, and the top-level
+`"version"` of `package.json` and `composer.json` when they have one.
+
+```bash
+scripts/wp_version_bump.sh --bump minor --version-constant MY_PLUGIN_VERSION
+scripts/wp_version_bump.sh --bump 2.0.0-beta.1
+scripts/wp_version_bump.sh --show
+```
+
+- `major`, `minor` and `patch` need every source to agree and `Version:` to be
+  `X.Y.Z`; otherwise pass the new version, which also puts a drifted source right.
+- A source found twice (two `Version:` lines, two `"version"` keys, two
+  constants), a missing one, a symlink or a UTF-16 file is refused and nothing
+  is written. `Stable tag: trunk` is left as it is.
+- `Version:` is read from the first 8 KB of the main file and `Stable tag:`
+  from the readme header (before the first `== Section ==`), as WordPress does.
+  A path with a control character (a tab, a newline) is refused with exit 2.
+- Only the version bytes change: CRLF, trailing spaces, a missing final newline
+  and the file mode stay. Each file is written to a temp file next to it and
+  moved over the original.
+- Changelogs are not written; `ci_wp_release_gate.sh` checks them.
+
+Exit codes: 0 bumped or nothing to change; 1 a source is missing, duplicated,
+disagrees or cannot be written; 2 bad arguments.
+
+### Check a release: `ci_wp_release_gate.sh`
+
+Run on a `release/X.Y.Z` pull request and again on the tag. The version comes
+from `--ref` (`release/1.2.3`, `v1.2.3`, `refs/tags/1.2.3`) or `--version`; a
+leading `v` is dropped. The sources are read by `wp_version_bump.sh --show`.
+
+```bash
+scripts/ci_wp_release_gate.sh --ref "$GITHUB_HEAD_REF" --version-constant MY_PLUGIN_VERSION
+scripts/ci_wp_release_gate.sh --ref "$GITHUB_REF" --rule-level release.upgrade-notice=warn
+```
+
+| Rule | Fails on |
+|---|---|
+| `release.version` | `Version:`, `Stable tag:`, the `--version-constant`, or a `package.json` / `composer.json` `"version"` differs from the release; a required source is missing or found twice. `trunk` only with `--allow-trunk`. |
+| `release.changelog` | `CHANGELOG.md` (`--changelog`) has no `## [X.Y.Z]` (or `## X.Y.Z`) heading. |
+| `release.readme-changelog` | readme `== Changelog ==` has no `= X.Y.Z =` entry (`= X.Y.Z - date =` counts). |
+| `release.upgrade-notice` | readme `== Upgrade Notice ==` has no `= X.Y.Z =` entry. |
+
+Each failure names the file, the line and both values. Versions are compared
+as strings, so `1.2.30` never matches `1.2.3`. Levels as for
+`ci_wp_verify_dist.sh`. `--no-readme` skips the readme rules and `Stable tag:`.
+
+Exit codes: 0 every error-level rule passed; 1 an error-level rule failed or
+the sources could not be read; 2 bad arguments or a ref with no version.
 
 ### Run the tests: `ci_wp_phpunit.sh`
 
