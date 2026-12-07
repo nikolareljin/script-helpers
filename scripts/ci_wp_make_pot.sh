@@ -171,8 +171,18 @@ else
     -w /out "$image" wp "${make_pot_args[@]}" /src /out/new.pot \
     >"$tmp/make-pot.log" 2>&1 || rc=$?
 fi
-# wp-cli's own output (audit warnings, errors), indented, on every run.
-sed 's/^/  /' "$tmp/make-pot.log" >&2
+# wp-cli's own output (audit warnings, errors) on every run. The plugin
+# controls file names and strings in it, so no line may start a GitHub
+# workflow command: CR becomes LF, every line gets a visible prefix, and in
+# Actions the block sits between ::stop-commands:: and its random token.
+token=""
+if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+  token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  [[ ${#token} -eq 32 ]] || token="mkpot$$$RANDOM$RANDOM$RANDOM"
+  echo "::stop-commands::$token" >&2
+fi
+tr '\r' '\n' < "$tmp/make-pot.log" | sed 's/^/make-pot: /' >&2
+[[ -z "$token" ]] || echo "::$token::" >&2
 [[ $rc -eq 0 ]] || die3 "wp i18n make-pot failed (exit $rc)"
 [[ -s "$tmp/out/new.pot" ]] || die3 "wp i18n make-pot wrote no POT"
 

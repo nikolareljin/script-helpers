@@ -58,6 +58,7 @@ out="${@: -1}"
 printf '%s\n' "$@" > "${STUB_ARGS:-/dev/null}"
 printf 'cwd=%s\nconfig=%s\n' "$PWD" "${WP_CLI_CONFIG_PATH:-}" > "${STUB_ARGS:-/dev/null}.env"
 [[ -z "${STUB_FAIL:-}" ]] || { echo "Error: stub failure" >&2; exit 1; }
+[[ -z "${STUB_INJECT:-}" ]] || printf 'Warning: in x.php\n::error::pwned\rok\r::add-mask::y\n' >&2
 [[ -z "${STUB_EMPTY:-}" ]] || exit 0
 y="${STUB_YEAR:-2026}"
 {
@@ -271,6 +272,19 @@ STUB_STRINGS=0 GITHUB_ACTIONS=true run "${ARGS[@]}"
 expect 1 '::error file=.*title=pot.min-strings::' "CI: ::error annotation"
 out="$(cd "$tmp/my dir" && STUB_STRINGS=0 GITHUB_ACTIONS=true PATH="$tmp/wpbin:$BASE_PATH" "$BASH_BIN" "$SCRIPT" "${ARGS[@]}" 2>&1)"; rc=$?
 expect 1 '::error file=my-plugin/languages/my-plugin.pot,' "CI: annotation path relative to the workspace"
+
+# wp-cli output holds plugin-controlled text: no line of it may start a
+# workflow command, CR included.
+errs="$(STUB_INJECT=1 GITHUB_ACTIONS=true PATH="$tmp/wpbin:$BASE_PATH" "$BASH_BIN" "$SCRIPT" "${ARGS[@]}" 2>&1 >/dev/null | tr '\r' '\n')"
+tok="$(sed -n 's/^::stop-commands::\(.*\)$/\1/p' <<<"$errs")"
+if [[ -n "$tok" ]] && grep -Fxq "::$tok::" <<<"$errs"; then note "ok: CI: wp-cli output wrapped in stop-commands"; else error "CI: no stop-commands wrapper:"$'\n'"$errs"; fi
+rest="$(grep -Ev '^::(stop-commands::|'"$tok"'::$)' <<<"$errs")"
+if grep -Eq '^ *::' <<<"$rest"; then
+  error "CI: a wp-cli line starts a workflow command:"$'\n'"$errs"
+else
+  note "ok: CI: ::error::pwned reaches stderr only with a prefix"
+fi
+grep -Fq 'make-pot: ::error::pwned' <<<"$errs" && note "ok: wp-cli line shown with its prefix" || error "prefixed line missing:"$'\n'"$errs"
 
 # ---------------------------------------------------------------------------
 # 8. Real wp-cli (host wp, or the default image when already pulled).
