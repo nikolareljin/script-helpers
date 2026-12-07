@@ -16,7 +16,7 @@ Two kinds of runner:
 
 | Stack | Scripts | Guide |
 |---|---|---|
-| WordPress | `ci_wp_build.sh`, `ci_wp_verify_dist.sh`, `wp_version_bump.sh`, `ci_wp_release_gate.sh`, `ci_wp_make_pot.sh`, `ci_wp_plugin_meta_check.sh`, `ci_wp_phpunit.sh`, `ci_wp_plugin_check.sh` | [below](#wordpress) |
+| WordPress | `ci_wp_build.sh`, `ci_wp_verify_dist.sh`, `wp_version_bump.sh`, `ci_wp_release_gate.sh`, `ci_wp_make_pot.sh`, `ci_wp_plugin_meta_check.sh`, `ci_wp_block_asset_deps.sh`, `ci_wp_phpunit.sh`, `ci_wp_plugin_check.sh` | [below](#wordpress) |
 | Laravel and PHP | `ci_laravel.sh`, `local_test_php.sh` | [Usage](usage.md#reusable-workflow-helper-scripts) |
 | Pimcore | `ci_pimcore_bundle_check.sh` | [below](#pimcore) |
 | Django | `ci_django.sh` | [Usage](usage.md#reusable-workflow-helper-scripts) |
@@ -273,6 +273,107 @@ scripts/ci_wp_plugin_meta_check.sh --dir . --exclude tests --rule-level meta.uni
 Exit codes: 0 every error-level rule passed; 1 an error-level rule failed;
 2 bad arguments, a missing `--dir`, no main plugin file, a control character
 in a file name, or a `--json` file that cannot be written.
+
+### Check block assets: `ci_wp_block_asset_deps.sh`
+
+Checks, in a running WordPress, that every script and style handle of the
+plugin's blocks is registered, with every dependency. WordPress drops a script
+whose dependency is not registered and prints nothing: the block is then
+missing in the editor, and Plugin Check, PHPUnit and a front-end test still
+pass. Run it on every WordPress version the plugin supports, the lowest
+included.
+
+```bash
+scripts/ci_wp_block_asset_deps.sh --plugin my-plugin --path /var/www/html
+scripts/ci_wp_block_asset_deps.sh --plugin my-plugin --container my-wpcli
+scripts/ci_wp_block_asset_deps.sh --plugin my-plugin --wp test/bin/wp --path /var/www/html
+```
+
+| Rule | Default | Fails on |
+|---|---|---|
+| `block.asset-deps` | error | a block type of the plugin names an `editorScript`, `script`, `viewScript`, `editorStyle`, `style` or `viewStyle` handle that is not registered, or one that depends, directly or through other handles, on a handle that is not registered. Also a plugin that registers no block type, unless `--allow-no-blocks`. |
+
+A failure names the block, the field, the handle, the missing dependency and
+the WordPress version:
+
+```text
+ERROR [block.asset-deps] block my-plugin/chart: editorScript handle 'my-plugin-chart-editor-script' depends on 'react-jsx-runtime', which is not registered on WordPress 6.5.5; core registers it from WordPress 6.6: register a fallback handle, or raise Requires at least
+```
+
+- The WordPress install is the caller's, with the plugin installed and active.
+  The script starts no container and installs nothing. `wp` runs on the host
+  (`--wp <command>`, default `wp`) or with `docker exec` in a running container
+  that has wp-cli (`--container <name>`, optional `--container-user`).
+  `--wp` takes any command that accepts wp-cli arguments and PHP on stdin, such
+  as a two-line wrapper around `docker compose run --rm -T <service> wp "$@"`.
+  `--path` is the WordPress root: the current directory by default,
+  `/var/www/html` with `--container`. `--url` selects a site of a multisite.
+- Which blocks are the plugin's: `wp eval-file` runs
+  `scripts/wp_block_asset_deps.php` twice, first with `--skip-plugins=<slug>`,
+  then with the plugin loaded. A block type present only in the second run is
+  the plugin's. Core's blocks and those of other plugins and the theme are not
+  checked, whatever their handles look like. A block that another plugin
+  registers only while this one is loaded counts as this plugin's. A must-use
+  plugin is not in the active plugins and is refused (exit 3).
+- The registries are read as they are after `init` in a wp-cli request, where
+  `is_admin()` is false. A handle the plugin registers later, such as on
+  `enqueue_block_editor_assets`, or only when `is_admin()`, is reported as not
+  registered: register it on `init`, or set the rule to `warn`.
+- Not checked: script modules (`viewScriptModule`), which live in another
+  registry. A block of the plugin that has one is named in the output. Blocks
+  registered only in JavaScript are not in the PHP registry and are not seen.
+- The PHP file prints one JSON document: `wp_version`, `plugin`, `active`,
+  `loaded`, `blocks` (every registered block type) and `findings` (`problem`,
+  `block`, `field`, `handle`, `missing`, `via`). It reads the registries and
+  changes nothing.
+- Levels come from `lib/guards.sh`, as for `ci_wp_verify_dist.sh`. At `off`
+  wp is not run.
+- The plugin runs inside that WordPress, so everything wp prints is untrusted.
+  wp runs from an empty directory with an empty `WP_CLI_CONFIG_PATH`
+  (`docker exec`: from `/`, with `/dev/null`), so a `wp-cli.yml` in the
+  caller's checkout or the container's working directory is not read; a
+  `--wp` wrapper decides this for the command it runs. wp's output is printed
+  with a `wp: ` prefix, CR as LF, and in GitHub Actions between
+  `::stop-commands::` and a random token, which is printed on a line of its
+  own. Report values are matched as text, never evaluated, and printed with
+  control and non-ASCII bytes as `?`, `::` as `:?` and `##[` as `##?`. A block
+  name that is not `namespace/name` in lower-case letters, digits and `-`, or
+  a version with other characters than letters, digits, `.` and `-`, is
+  exit 3 and is not printed.
+
+Exit codes: 0 no error-level failure (also when the rule is `off`); 1 an
+error-level failure; 2 bad arguments; 3 the check could not run: `wp` or
+`docker` is missing, wp failed, the plugin is not active or not loaded, or the
+report is incomplete or holds a bad block name or version. No level lowers 3.
+
+#### A missing `react-jsx-runtime` before WordPress 6.6
+
+A block built with a current `@wordpress/scripts` imports `react/jsx-runtime`,
+and its `index.asset.php` lists the `react-jsx-runtime` script handle. Core
+registers that handle from WordPress 6.6. On 6.5 and earlier the editor script
+is dropped and the block is missing in the editor. Two remedies:
+
+1. Register a fallback handle when core has none. Ship a copy of
+   `wp-includes/js/dist/vendor/react-jsx-runtime.min.js` from WordPress 6.6 or
+   later in the plugin (it sets `window.ReactJSXRuntime`, which the built
+   script reads, and depends on `react`):
+
+    ```php
+    add_action( 'init', function () {
+    	if ( ! wp_script_is( 'react-jsx-runtime', 'registered' ) ) {
+    		wp_register_script(
+    			'react-jsx-runtime',
+    			plugins_url( 'assets/react-jsx-runtime.min.js', __FILE__ ),
+    			array( 'react' ),
+    			'18.3.1',
+    			true
+    		);
+    	}
+    } );
+    ```
+
+2. Raise `Requires at least:` to 6.6 in the plugin header and `readme.txt`,
+   and drop the older versions from the test matrix.
 
 ### Run the tests: `ci_wp_phpunit.sh`
 
