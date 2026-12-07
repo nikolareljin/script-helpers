@@ -896,7 +896,7 @@ real() { out="$("$BASH_BIN" "$SCRIPT" "$@" 2>&1)"; rc=$?; }
 # real_gone <label>: nothing of the run's compose project is left.
 real_gone() {
   local p left
-  p="$(sed -n 's/^.*compose project \(wpsmoke-[0-9a-f-]*\)$/\1/p' <<<"$out" | head -n 1)"
+  p="$(sed -n 's/^.*compose project \(wpsmoke-[0-9a-f-]*\)$/\1/p' <<<"$out" | sed -n 1p)"
   if [[ -z "$p" ]]; then error "$1: no project name in the output"; return; fi
   left="$(docker ps -aq --filter "label=com.docker.compose.project=$p"; docker volume ls -q --filter "label=com.docker.compose.project=$p"; docker network ls -q --filter "label=com.docker.compose.project=$p")"
   if [[ -z "$left" ]]; then note "ok: $1"; else error "$1: left of project $p: $left"; fi
