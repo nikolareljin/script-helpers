@@ -61,7 +61,8 @@ SCRIPT_HELPERS_DIR="${SCRIPT_HELPERS_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 source "${SCRIPT_HELPERS_DIR}/helpers.sh"
 shlib_import logging help guards
 
-# shown <text>: a plugin value as it may go into a log_* message.
+# shown <text>: a plugin value as it may go into a log_* message. A command
+# the caller typed goes through guards_typed_e: shown as typed, not cleaned.
 shown() { guards_clean_e "$1" 0; }
 
 usage() { show_help "${BASH_SOURCE[0]}"; }
@@ -208,7 +209,7 @@ run_step() {   # <label> <log-prefix> <image-or-empty> <command>
 
   local rc=0
   if [[ -z "$image" ]]; then
-    log_info "${label} (host): ${command}"
+    log_info "${label} (host): $(guards_typed_e "$command")"
     guards_run_untrusted "$prefix" host_step || rc=$?
     step_failed "$label" "$command" "$rc"
     return 0
@@ -219,7 +220,7 @@ run_step() {   # <label> <log-prefix> <image-or-empty> <command>
   # image does not know has no home, and composer and npm both want one.
   local user_args=()
   [[ -n "$docker_user" ]] && user_args=(-u "$docker_user" -e HOME=/tmp)
-  log_info "${label} (${image}): ${command}"
+  log_info "${label} (${image}): $(guards_typed_e "$command")"
   # bash -c, not -lc: a login shell sources /etc/profile and replaces PATH.
   guards_run_untrusted "$prefix" docker run --rm -t \
     ${user_args[@]+"${user_args[@]}"} \
@@ -235,7 +236,7 @@ run_step() {   # <label> <log-prefix> <image-or-empty> <command>
 # can tell a failed install from a failed build.
 step_failed() {   # <label> <command> <rc>
   [[ "$3" -eq 0 ]] && return 0
-  log_error "${1} failed (exit ${3}): ${2}"
+  log_error "${1} failed (exit ${3}): $(guards_typed_e "$2")"
   exit "$3"
 }
 

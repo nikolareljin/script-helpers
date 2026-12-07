@@ -272,9 +272,21 @@ guards_clean() {
 # log_error in lib/logging.sh): there '\n\x3a\x3aerror\x3a\x3ax', which
 # guards_clean leaves alone, prints a line that starts with '::error::'.
 guards_clean_e() {
-  # sed, not ${s//...}: bash versions differ on a backslash in a replacement.
   # tr: BSD sed ends its output with a newline the text does not have.
   guards_clean "$@" | sed 's/\\/\\\\/g' | tr -d '\n'
+}
+
+# Usage: guards_typed_e <text>; the text with every backslash doubled and
+# nothing else changed, so `echo -e` (log_info, log_warn, log_error) prints
+# it as it was typed. For a value the caller of the script wrote, such as a
+# command: printf "a\nb" is then shown on one line. Not for untrusted text:
+# that is guards_clean_e.
+guards_typed_e() {
+  local s
+  # sed, not ${s//...}: bash versions differ on a backslash in a replacement.
+  # The x keeps a final newline of the text through the substitution.
+  s="$(printf '%sx' "${1:-}" | sed 's/\\/\\\\/g')"
+  printf '%s' "${s%x}"
 }
 
 # Usage: _guards_token; prints a new stop-commands token when GITHUB_ACTIONS

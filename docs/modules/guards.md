@@ -102,6 +102,7 @@ A guard script prints text it does not control: file names, header values, the o
 | the same, in a message printed with `echo -e` (`log_info`, `log_warn`, `log_error`) | `guards_clean_e` |
 | a failure | `guards_fail`, as it is |
 | a usage error (`[guards] ...`, which quotes `.wp-guards.yml`) | nothing: it is printed through `guards_clean` |
+| a command the caller of the script typed, in such a message | `guards_typed_e` |
 | a tool's log, printed whole | `guards_log_untrusted` |
 | a tool's output, printed while it runs | `guards_run_untrusted` |
 
@@ -125,6 +126,11 @@ A tool that takes minutes (a test run, a dependency install) goes through `guard
   - Purpose: `guards_clean`, with every backslash doubled, for a value in a message printed with `echo -e` (`log_info`, `log_warn`, `log_error`). There `\n\x3a\x3aerror\x3a\x3ax`, which `guards_clean` leaves alone, prints a line that starts with `::error::`. `max` counts before the doubling.
   - Output (stdout): the cleaned text, no newline.
   - Dependencies: `sed`, `tr`.
+
+- guards_typed_e text
+  - Purpose: Print the text with every backslash doubled and nothing else changed, so `echo -e` (`log_info`, `log_warn`, `log_error`) prints it as it was typed: `printf "a\nb"` stays on one line. For a value the caller of the script wrote, such as a command. It does not make untrusted text safe: that is `guards_clean_e`.
+  - Output (stdout): the text, no newline added.
+  - Dependencies: `sed`.
 
 - guards_log_untrusted prefix file...
   - Purpose: Print the files on stderr so that no line is a workflow command: a CR before the LF is dropped, any other CR starts a new line, every line starts with `prefix: `, `##[` becomes `##?`, and the last line ends with a newline. When `GITHUB_ACTIONS` is set the block sits between `::stop-commands::<token>` and `::<token>::`; the token is 32 random hex digits, new on every call, and the closing line is always a line of its own. A missing, unreadable or empty file is skipped; when all are, nothing is printed.

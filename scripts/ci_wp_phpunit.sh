@@ -450,7 +450,7 @@ export WP_MULTISITE="$multisite"
 # reached. The exit code is the test command's.
 host_tests() { cd "$workdir"; eval "$test_command"; }   # runs in a subshell
 
-log_info "Running: ${test_command}"
+log_info "Running: $(guards_typed_e "$test_command")"
 if [[ -z "$php_image" ]]; then
   guards_run_untrusted phpunit host_tests
 else

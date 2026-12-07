@@ -488,6 +488,15 @@ else
   error "a test command ran on after a failing step (exit $rc): $out"
 fi
 
+# The command in the log is the command as typed: log_info prints with echo -e,
+# which ran its backslash escapes and broke the line.
+out="$(env -u GITHUB_ACTIONS bash "$SCRIPT" "${run_args[@]}" --test-command 'printf "one\ntwo\n" >/dev/null' 2>&1)"
+if grep -F -- 'Running: printf "one\ntwo\n" >/dev/null' <<<"$out" >/dev/null; then
+  note "ok: a test command with backslashes is logged as typed"
+else
+  error "a test command with backslashes is not logged as typed: $out"
+fi
+
 # The test command in a container: docker is the stand-in.
 mkdir -p "$tmp/hbin-docker"
 cp "$hostile" "$tmp/hbin-docker/docker"; chmod +x "$tmp/hbin-docker/docker"

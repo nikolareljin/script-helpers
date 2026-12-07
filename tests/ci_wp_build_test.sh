@@ -625,6 +625,23 @@ for tool in rsync zip; do
   expect_commands "BLOCKS: 0" "$tool output, no GITHUB_ACTIONS: no line is a command"
 done
 
+# The command in the log is the command as typed: log_info prints with echo -e,
+# which ran its backslash escapes and broke the line.
+out="$(env -u GITHUB_ACTIONS bash "$SCRIPT" --workdir "$tmp/h1" --out-dir "$tmp/oh1" --zip false \
+        --composer-command 'printf "one\ntwo\n" >/dev/null' 2>&1)"
+if grep -F -- 'Production dependencies (host): printf "one\ntwo\n" >/dev/null' <<<"$out" >/dev/null; then
+  note "ok: a command with backslashes is logged as typed"
+else
+  error "a command with backslashes is not logged as typed: $out"
+fi
+out="$(env -u GITHUB_ACTIONS bash "$SCRIPT" --workdir "$tmp/h1" --out-dir "$tmp/oh1" --zip false \
+        --composer-command 'printf "one\ntwo\n" >/dev/null; exit 3' 2>&1)"
+if grep -F -- 'Production dependencies failed (exit 3): printf "one\ntwo\n" >/dev/null; exit 3' <<<"$out" >/dev/null; then
+  note "ok: a failing command with backslashes is named as typed"
+else
+  error "a failing command with backslashes is not named as typed: $out"
+fi
+
 # The same tools when they work and only warn: each stand-in prints the hostile
 # text on stderr, then runs the real tool. An internal symlink makes the
 # second rsync run. Six calls: find, rsync, find, rsync, zip, du.

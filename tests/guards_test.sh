@@ -303,6 +303,14 @@ expect_eq "clean_e: cleans like guards_clean" 'a:?b ##?x? c\\d' "$(guards_clean_
 expect_eq "clean_e: max counts before the doubling" 'ab\\' "$(guards_clean_e 'ab\cd' 3)"
 expect_eq "clean_e: empty" "" "$(guards_clean_e "")"
 
+# --- guards_typed_e ---------------------------------------------------------
+# shellcheck disable=SC2028  # the escapes are the test input
+out="$(echo -e "[INFO] Running: $(guards_typed_e 'printf "a\nb\x41" C:\new\\')")"
+expect_eq "typed_e: echo -e prints a command as typed" '[INFO] Running: printf "a\nb\x41" C:\new\\' "$out"
+expect_eq "typed_e: nothing else changes" "a::b ##[c]${nl}d" "$(guards_typed_e "a::b ##[c]${nl}d")"
+expect_eq "typed_e: a final newline is kept" "a${nl}x" "$(guards_typed_e "a${nl}"; echo x)"
+expect_eq "typed_e: empty" "" "$(guards_typed_e "")"
+
 # A CRLF log: one line per line, no empty line in between.
 printf 'one\r\ntwo\r\n' > "$tmp/crlf.log"
 expect_eq "log: CRLF is one line end" "tool: one${nl}tool: two" "$(guards_log_untrusted tool "$tmp/crlf.log" 2>&1)"
