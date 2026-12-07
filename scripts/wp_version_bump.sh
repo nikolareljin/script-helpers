@@ -163,7 +163,8 @@ versions() {
         if (kind == "stable-tag" && INSEC) return 0
         if (!match(low, pre)) return 0
         st = RSTART + RLENGTH; rest = substr(s, st)
-        VL = match(rest, /^[^[:space:]]+/) ? RLENGTH : 0
+        # Up to a space, or a "*/" or "?>" that closes the comment on this line.
+        VL = match(rest, /^[^[:space:]*?]+/) ? RLENGTH : 0
         return st
       }
       for (i = 1; i <= 2; i++) {

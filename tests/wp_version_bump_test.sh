@@ -180,6 +180,13 @@ expect 0 'Stable tag: trunk left as it is' "trunk left alone"
 same "$(printf 'Version: 1.3.0   \r')" "$(sed -n 4p "$p/my-plugin.php")" "header: trailing spaces and CR kept"
 same "$(printf 'Stable tag: trunk\r')" "$(sed -n 2p "$p/readme.txt")" "readme: trunk unchanged"
 
+# A header closed on the same line: the "*/" is not part of the version.
+p="$(make_plugin "$tmp/close")"
+printf '<?php /* Plugin Name: My Plugin\nVersion:1.2.3*/\n' > "$p/my-plugin.php"
+run "$BUMP" --workdir "$p" --bump patch
+expect 0 'Version is now 1.2.4' "header closed by */ on the same line"
+same "Version:1.2.4*/" "$(sed -n 2p "$p/my-plugin.php")" "comment close kept"
+
 # composer.json with a version is kept too.
 p="$(make_plugin "$tmp/composer")"
 printf '{\n    "name": "me/my-plugin",\n    "version": "1.2.3"\n}\n' > "$p/composer.json"
