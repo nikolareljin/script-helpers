@@ -1,0 +1,291 @@
+#!/usr/bin/env bash
+# SCRIPT: ci_wp_make_pot_test.sh
+# DESCRIPTION: Tests scripts/ci_wp_make_pot.sh with wp and docker stand-ins, and with real wp-cli when one is at hand.
+# USAGE: bash tests/ci_wp_make_pot_test.sh
+# PARAMETERS: No required parameters.
+# EXAMPLE: bash tests/ci_wp_make_pot_test.sh
+# ----------------------------------------------------
+#
+# The stand-ins write the POT wp-cli 2.12 writes, dates, versions and the
+# placeholder e-mail included. The fixture plugin is generated here, in a path
+# with a space. The real wp-cli cases run when wp is on PATH or the default
+# image is already pulled (no network in tests); otherwise they say so.
+set -uo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR" || exit 1
+
+SCRIPT="$ROOT_DIR/scripts/ci_wp_make_pot.sh"
+failures=0
+note()  { echo "[ci_wp_make_pot_test] $*"; }
+error() { echo "[ci_wp_make_pot_test][ERROR] $*" >&2; failures=$((failures+1)); }
+
+if [[ ! -f "$SCRIPT" ]]; then
+  error "$SCRIPT is missing"
+  exit 1
+fi
+
+tmp="$(mktemp -d)"
+# Guarded: a subshell inherits this trap. See tests/run_bounded_test.sh.
+trap 'if [[ ${BASHPID-$$} == "$$" ]]; then rm -rf -- "$tmp"; fi' EXIT
+
+unset CI GITHUB_ACTIONS GITHUB_STEP_SUMMARY GITHUB_OUTPUT WP_GUARDS_LEVEL WP_GUARDS_RULE_LEVELS
+cd "$tmp" || exit 1
+
+# ------------------------------------------------------------- the plugin
+plugin="$tmp/my dir/my-plugin"
+mkdir -p "$plugin/src"
+cat > "$plugin/my-plugin.php" <<'EOF'
+<?php
+/**
+ * Plugin Name: My Plugin
+ * Version: 1.0.0
+ * Author: Jane Doe
+ * Text Domain: my-plugin
+ */
+__( 'Hello world', 'my-plugin' );
+_n( 'One item', '%d items', 2, 'my-plugin' );
+EOF
+printf "import { __ } from '@wordpress/i18n';\n__( 'JS string', 'my-plugin' );\n" > "$plugin/src/index.js"
+
+# ---------------------------------------------------------- the stand-ins
+# What wp-cli writes; STUB_STRINGS sets how many extra msgids, STUB_YEAR the
+# year, STUB_FAIL makes it fail.
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/fake-make-pot" <<'EOF'
+#!/usr/bin/env bash
+out="${@: -1}"
+printf '%s\n' "$@" > "${STUB_ARGS:-/dev/null}"
+[[ -z "${STUB_FAIL:-}" ]] || { echo "Error: stub failure" >&2; exit 1; }
+[[ -z "${STUB_EMPTY:-}" ]] || exit 0
+y="${STUB_YEAR:-2026}"
+{
+  printf '# Copyright (C) %s Jane Doe <jane@example.com>\n' "$y"
+  echo '# This file is distributed under the same license as the My Plugin plugin.'
+  echo 'msgid ""'
+  echo 'msgstr ""'
+  echo '"Project-Id-Version: My Plugin 1.0.0\n"'
+  echo '"Report-Msgid-Bugs-To: https://example.com/issues\n"'
+  echo '"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"'
+  echo '"Language-Team: LANGUAGE <team@example.com>\n"'
+  echo '"MIME-Version: 1.0\n"'
+  echo '"Content-Type: text/plain; charset=UTF-8\n"'
+  echo '"Content-Transfer-Encoding: 8bit\n"'
+  printf '"POT-Creation-Date: %s-11-20T10:00:00+00:00\\n"\n' "$y"
+  echo '"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"'
+  echo '"X-Generator: WP-CLI 2.12.0\n"'
+  echo '"X-Domain: my-plugin\n"'
+  echo
+  echo 'msgid "Hello world"'
+  echo 'msgstr ""'
+  echo
+  echo 'msgid "One item"'
+  echo 'msgid_plural "%d items"'
+  echo 'msgstr[0] ""'
+  echo 'msgstr[1] ""'
+  echo
+  echo 'msgid "Write to help@example.com"'
+  echo 'msgstr ""'
+  i=0
+  while [[ $i -lt ${STUB_STRINGS:-10} ]]; do
+    i=$((i + 1)); printf '\nmsgid "String %s"\nmsgstr ""\n' "$i"
+  done
+} > "$out"
+EOF
+chmod +x "$tmp/bin/fake-make-pot"
+mkdir -p "$tmp/wpbin" "$tmp/dockerbin"
+printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$tmp/bin/fake-make-pot" > "$tmp/wpbin/wp"
+# docker run ... --mount type=bind,"source=<dir>",target=/out ... wp ... /out/new.pot:
+# the last argument is mapped back to the host directory mounted at /out.
+cat > "$tmp/dockerbin/docker" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$@" > "$tmp/docker.args"
+outdir=""
+for a in "\$@"; do
+  case "\$a" in *target=/out) outdir="\${a#*\\"source=}"; outdir="\${outdir%%\\",target=/out}" ;; esac
+done
+last="\${@: -1}"
+exec "$tmp/bin/fake-make-pot" "\${@:1:\$#-1}" "\$outdir/\${last#/out/}"
+EOF
+chmod +x "$tmp/wpbin/wp" "$tmp/dockerbin/docker"
+
+# A PATH with every system tool except wp and docker.
+mkdir -p "$tmp/sys"
+IFS=: read -r -a path_dirs <<<"$PATH"
+for d in "${path_dirs[@]}"; do
+  [[ -d "$d" ]] || continue
+  for f in "$d"/*; do
+    b="${f##*/}"
+    case "$b" in wp|docker) continue ;; esac
+    [[ -x "$f" && ! -e "$tmp/sys/$b" ]] && ln -s "$f" "$tmp/sys/$b"
+  done
+done
+BASE_PATH="$tmp/sys"
+BASH_BIN="$(command -v bash)"
+
+ARGS=(--slug my-plugin --name "My Plugin" --bugs-url https://example.com/issues --dir "$plugin")
+POT="$plugin/languages/my-plugin.pot"
+run()    { out="$(PATH="$tmp/wpbin:$BASE_PATH" "$BASH_BIN" "$SCRIPT" "$@" 2>&1)"; rc=$?; }
+run_on() { local p="$1"; shift; out="$(PATH="$p" "$BASH_BIN" "$SCRIPT" "$@" 2>&1)"; rc=$?; }
+
+expect() {       # <rc> <grep -E pattern> <label>
+  if [[ "$rc" -eq "$1" ]] && grep -Eq -- "$2" <<<"$out"; then
+    note "ok: $3"
+  else
+    error "$3: want exit $1 and /$2/, got exit $rc:"$'\n'"$out"
+  fi
+}
+file_has()   { if grep -Eq -- "$2" "$1"; then note "ok: $3"; else error "$3: /$2/ not in $1:"$'\n'"$(cat "$1")"; fi; }
+file_lacks() { if grep -Eq -- "$2" "$1"; then error "$3: /$2/ in $1:"$'\n'"$(cat "$1")"; else note "ok: $3"; fi; }
+
+# ---------------------------------------------------------------------------
+# 1. Headers are normalized; the body is kept.
+# ---------------------------------------------------------------------------
+export STUB_ARGS="$tmp/wp.args"
+run "${ARGS[@]}"
+expect 0 'POT updated: .*my-plugin.pot \(13 strings\)' "wp stand-in: POT written"
+expect 0 'pot.headers +error +pass' "pot.headers passes"
+file_has   "$POT" '^# Copyright \(C\) Jane Doe$' "copyright line without year or e-mail"
+file_has   "$POT" '^"Project-Id-Version: My Plugin\\n"$' "Project-Id-Version is the name, no version"
+file_has   "$POT" '^"Report-Msgid-Bugs-To: https://example.com/issues\\n"$' "Report-Msgid-Bugs-To"
+file_has   "$POT" '^"Last-Translator: FULL NAME\\n"$' "Last-Translator placeholder"
+file_has   "$POT" '^"Language-Team: LANGUAGE\\n"$' "Language-Team placeholder"
+file_has   "$POT" '^"X-Generator: WP-CLI\\n"$' "X-Generator without version"
+file_lacks "$POT" 'POT-Creation-Date|PO-Revision-Date' "no creation or revision date"
+file_lacks "$POT" '(19|20)[0-9][0-9]' "no year anywhere"
+file_has   "$POT" '^msgid "Write to help@example.com"$' "a msgid with an address is kept"
+file_has   "$POT" '^msgid_plural "%d items"$' "plural kept"
+file_has   "$tmp/wp.args" '^--no-location$' "make-pot runs with --no-location"
+file_has   "$tmp/wp.args" '^--slug=my-plugin$' "make-pot gets --slug"
+file_has   "$tmp/wp.args" "^$plugin\$" "make-pot gets the directory with a space as one argument"
+
+# ---------------------------------------------------------------------------
+# 2. Idempotent: an unchanged tree, a new year, the file is not touched.
+# ---------------------------------------------------------------------------
+cp "$POT" "$tmp/first.pot"
+touch -t 200001010000 "$POT"
+STUB_YEAR=2031 run "${ARGS[@]}"
+expect 0 'POT unchanged' "second run, another year: unchanged"
+if [[ -z "$(find "$POT" -newer "$tmp/first.pot")" ]] && cmp -s "$POT" "$tmp/first.pot"; then
+  note "ok: unchanged POT not rewritten"
+else
+  error "unchanged POT was rewritten"
+fi
+GITHUB_OUTPUT="$tmp/gh.out" run "${ARGS[@]}"
+file_has "$tmp/gh.out" '^changed=false$' "GITHUB_OUTPUT changed=false"
+file_has "$tmp/gh.out" '^strings=13$' "GITHUB_OUTPUT strings=13"
+rm -f -- "$tmp/gh.out"
+STUB_STRINGS=11 GITHUB_OUTPUT="$tmp/gh.out" run "${ARGS[@]}"
+expect 0 'POT updated: .*\(14 strings\)' "a new string: updated"
+file_has "$tmp/gh.out" '^changed=true$' "GITHUB_OUTPUT changed=true"
+
+# ---------------------------------------------------------------------------
+# 3. pot.min-strings.
+# ---------------------------------------------------------------------------
+cp "$POT" "$tmp/before.pot"
+STUB_STRINGS=0 run "${ARGS[@]}"
+expect 1 'ERROR \[pot.min-strings\] .*3 strings, fewer than --min-strings 10' "short POT fails at error"
+expect 1 'POT NOT replaced' "short POT not written"
+cmp -s "$POT" "$tmp/before.pot" && note "ok: committed POT kept" || error "short POT replaced the committed one"
+STUB_STRINGS=0 run "${ARGS[@]}" --rule-level pot.min-strings=warn
+expect 0 'WARN \[pot.min-strings\]' "short POT warns at warn"
+expect 0 'POT updated: .*\(3 strings\)' "short POT written at warn"
+STUB_STRINGS=11 run "${ARGS[@]}" --min-strings 0
+expect 0 'pot.min-strings +error +not run' "--min-strings 0 skips the rule"
+STUB_STRINGS=0 run "${ARGS[@]}" --min-strings 010
+expect 1 'fewer than --min-strings 10' "--min-strings 010 is ten"
+
+# ---------------------------------------------------------------------------
+# 4. pot.headers: a value that survives normalizing.
+# ---------------------------------------------------------------------------
+cp "$POT" "$tmp/before.pot"
+run --slug my-plugin --name "Me me@example.com" --bugs-url https://example.com/issues --dir "$plugin"
+expect 1 'ERROR \[pot.headers\] .*an e-mail address' "e-mail in --name fails pot.headers"
+cmp -s "$POT" "$tmp/before.pot" && note "ok: POT kept on pot.headers error" || error "POT replaced on pot.headers error"
+run --slug my-plugin --name "Release 2026-11-20" --bugs-url https://example.com/issues --dir "$plugin"
+expect 1 'ERROR \[pot.headers\] .*a date' "date in --name fails pot.headers"
+run --slug my-plugin --name "Me me@example.com" --bugs-url https://example.com/issues --dir "$plugin" --level warn
+expect 0 'WARN \[pot.headers\]' "pot.headers at warn does not block"
+
+# ---------------------------------------------------------------------------
+# 5. Runners and missing tools.
+# ---------------------------------------------------------------------------
+run_on "$BASE_PATH" "${ARGS[@]}"
+expect 3 'neither wp nor docker is installed.*POT NOT generated' "no wp, no docker: exit 3"
+run_on "$BASE_PATH" "${ARGS[@]}" --runner wp
+expect 3 'wp is not installed.*POT NOT generated' "--runner wp without wp: exit 3"
+run_on "$tmp/wpbin:$BASE_PATH" "${ARGS[@]}" --runner docker
+expect 3 'docker is not installed.*POT NOT generated' "--runner docker without docker: exit 3"
+STUB_FAIL=1 run "${ARGS[@]}" --level off
+expect 3 'stub failure.*|wp i18n make-pot failed \(exit 1\)' "make-pot failure: exit 3 at level off"
+STUB_EMPTY=1 run "${ARGS[@]}"
+expect 3 'wrote no POT' "make-pot writes nothing: exit 3"
+
+rm -rf -- "$plugin/languages"
+run_on "$tmp/dockerbin:$BASE_PATH" "${ARGS[@]}" --image example/wp-cli:1
+expect 0 'in example/wp-cli:1' "docker stand-in: used when wp is missing"
+file_has "$POT" '^"X-Generator: WP-CLI\\n"$' "docker stand-in: POT written"
+file_has "$tmp/docker.args" "^type=bind,\"source=$plugin\",target=/src,readonly\$" "docker: source mounted read-only, path quoted"
+file_has "$tmp/docker.args" '^--user$' "docker: runs as the host user"
+run_on "$tmp/dockerbin:$tmp/wpbin:$BASE_PATH" "${ARGS[@]}" --runner docker
+expect 0 "in wordpress:cli-" "--runner docker with the default image"
+
+# ---------------------------------------------------------------------------
+# 6. Arguments.
+# ---------------------------------------------------------------------------
+run --name x --bugs-url https://example.com
+expect 2 '--slug is required' "no --slug"
+run --slug "My Plugin" --name x --bugs-url https://example.com
+expect 2 'bad --slug' "bad slug"
+run --slug a --name x --bugs-url mailto:me@example.com
+expect 2 'bad --bugs-url' "mailto bugs url"
+run --slug a --name 'x"y' --bugs-url https://example.com
+expect 2 'bad --name' "quote in --name"
+run --slug a --name x --bugs-url https://example.com --dir "$tmp/nope"
+expect 2 '--dir not found' "missing --dir"
+run "${ARGS[@]}" --min-strings ten
+expect 2 'not a whole number' "bad --min-strings"
+run "${ARGS[@]}" --runner podman
+expect 2 'bad --runner' "bad --runner"
+run "${ARGS[@]}" --level loud
+expect 2 'invalid level' "bad --level"
+run "${ARGS[@]}" --bogus
+expect 2 'unknown option: --bogus' "unknown option"
+run --help
+expect 0 'Usage: scripts/ci_wp_make_pot.sh' "--help"
+
+# ---------------------------------------------------------------------------
+# 7. GitHub Actions annotations.
+# ---------------------------------------------------------------------------
+STUB_STRINGS=0 GITHUB_ACTIONS=true run "${ARGS[@]}"
+expect 1 '::error file=.*title=pot.min-strings::' "CI: ::error annotation"
+
+# ---------------------------------------------------------------------------
+# 8. Real wp-cli (host wp, or the default image when already pulled).
+# ---------------------------------------------------------------------------
+unset STUB_ARGS
+# shellcheck source=/dev/null
+source "$ROOT_DIR/lib/ci_defaults.sh"
+real=""
+if command -v wp >/dev/null 2>&1; then real=wp
+elif command -v docker >/dev/null 2>&1 && docker image inspect "$CI_DEFAULT_WP_CLI_IMAGE" >/dev/null 2>&1; then real=docker
+fi
+if [[ -n "$real" ]]; then
+  rm -rf -- "$plugin/languages"
+  out="$("$SCRIPT" "${ARGS[@]}" --runner "$real" --min-strings 3 2>&1)"; rc=$?
+  expect 0 'POT updated' "real wp-cli ($real): POT written"
+  for m in 'My Plugin' 'Hello world' 'One item' 'JS string'; do
+    file_has "$POT" "^msgid \"$m\"\$" "real wp-cli: msgid $m"
+  done
+  file_lacks "$POT" '@|(19|20)[0-9][0-9]|POT-Creation-Date|^#:' "real wp-cli: no e-mail, date or location"
+  out="$("$SCRIPT" "${ARGS[@]}" --runner "$real" --min-strings 3 2>&1)"; rc=$?
+  expect 0 'POT unchanged' "real wp-cli: second run unchanged"
+else
+  note "SKIP: no wp on PATH and $CI_DEFAULT_WP_CLI_IMAGE not pulled: the real wp-cli cases did not run (the stand-in cases did)"
+fi
+
+if [[ $failures -gt 0 ]]; then
+  echo "[ci_wp_make_pot_test] $failures failure(s)" >&2
+  exit 1
+fi
+echo "[ci_wp_make_pot_test] all passed"

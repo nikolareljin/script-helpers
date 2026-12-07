@@ -106,6 +106,40 @@ Exit codes: 0 every error-level rule passed; 1 an error-level rule failed or
 the size limit was exceeded; 2 bad arguments, a missing input, or `unzip`
 missing.
 
+### Generate the POT: `ci_wp_make_pot.sh`
+
+Runs `wp i18n make-pot` with `--no-location` and rewrites the header so an
+unchanged tree gives the same bytes: no year in the copyright line and no
+e-mail after the author, `Project-Id-Version` is `--name` with no version,
+`Report-Msgid-Bugs-To` is `--bugs-url`, `Last-Translator` and `Language-Team`
+are placeholders with no e-mail shape, no `POT-Creation-Date` or
+`PO-Revision-Date`, and `X-Generator: WP-CLI`. The POT is written only when
+its bytes change.
+
+```bash
+scripts/ci_wp_make_pot.sh --slug my-plugin --name "My Plugin" \
+  --bugs-url https://github.com/me/my-plugin/issues --exclude build,assets/vendor
+```
+
+| Rule | Fails on |
+|---|---|
+| `pot.min-strings` | the new POT has fewer than `--min-strings` strings (default 10; 0 turns it off). At `error` the committed POT is kept; at `warn` it is replaced. |
+| `pot.headers` | an e-mail address or a date left in the header block after the rewrite, for example from `--name`. Strings in the body are not checked: a msgid may hold an address. |
+
+- wp-cli runs from `wp` on `PATH`, else in docker with
+  `CI_DEFAULT_WP_CLI_IMAGE` from `lib/ci_defaults.sh` (`--image` overrides),
+  as the host user with the source mounted read-only. `--runner wp|docker`
+  picks one.
+- Default output: `<dir>/languages/<slug>.pot`; `--pot` sets it.
+- In GitHub Actions the step outputs `changed=true|false` and `strings=<N>`
+  are set, and failures are annotations.
+- Levels come from `lib/guards.sh`, as for `ci_wp_verify_dist.sh`.
+
+Exit codes: 0 the POT is current or was replaced; 1 an error-level rule
+failed and the POT was not replaced; 2 bad arguments; 3 the POT could not be
+generated or written (no wp and no docker, or `make-pot` failed), at any
+level.
+
 ### Run the tests: `ci_wp_phpunit.sh`
 
 Provisions the WordPress test library and core from one `wordpress-develop`

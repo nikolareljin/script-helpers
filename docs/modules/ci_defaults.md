@@ -36,6 +36,11 @@ The last two are not a Docker image: they are the Node.js major the [deps module
 
 The image `make test-bash32` and `scripts/local_test_bash32.sh` run the suite in; see [bash compatibility](../bash-compatibility.md).
 
+### WP-CLI
+- `CI_DEFAULT_WP_CLI_IMAGE` (default: `wordpress:cli-2.12-php8.3`)
+
+The image `scripts/ci_wp_make_pot.sh` runs `wp i18n make-pot` in when `wp` is not on `PATH`.
+
 ### Gitleaks
 - `CI_DEFAULT_GITLEAKS_VERSION` (default: `v8.30.1`)
 - `CI_DEFAULT_GITLEAKS_IMAGE` (default: `zricethezav/gitleaks`)
