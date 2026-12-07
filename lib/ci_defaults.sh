@@ -65,6 +65,13 @@ CI_DEFAULT_BASH32_IMAGE="${CI_DEFAULT_BASH32_IMAGE:-bash}"
 # -- WP-CLI (scripts/ci_wp_make_pot.sh --runner docker) --
 CI_DEFAULT_WP_CLI_IMAGE="${CI_DEFAULT_WP_CLI_IMAGE:-wordpress:cli-2.12-php8.3}"
 
+# -- WordPress and MariaDB (the real WordPress cases of tests/ci_wp_block_asset_deps_test.sh) --
+# The floor is the last WordPress without the react-jsx-runtime script handle;
+# the other is the first with it. The cases run only when all are pulled.
+CI_DEFAULT_WP_TEST_FLOOR_IMAGE="${CI_DEFAULT_WP_TEST_FLOOR_IMAGE:-wordpress:6.5.5-php8.3-apache}"
+CI_DEFAULT_WP_TEST_IMAGE="${CI_DEFAULT_WP_TEST_IMAGE:-wordpress:6.6.2-php8.3-apache}"
+CI_DEFAULT_WP_TEST_DB_IMAGE="${CI_DEFAULT_WP_TEST_DB_IMAGE:-mariadb:10.11}"
+
 # -- Gitleaks (security scanning) --
 CI_DEFAULT_GITLEAKS_VERSION="${CI_DEFAULT_GITLEAKS_VERSION:-v8.30.1}"
 CI_DEFAULT_GITLEAKS_IMAGE="${CI_DEFAULT_GITLEAKS_IMAGE:-zricethezav/gitleaks}"
