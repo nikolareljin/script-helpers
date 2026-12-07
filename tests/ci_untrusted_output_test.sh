@@ -30,10 +30,11 @@ hostile="$ROOT_DIR/tests/fixtures/hostile_tool.sh"
 # reads its profile.
 export HOME="$tmp/home" XDG_CACHE_HOME="$tmp/cache"
 proj="$tmp/proj"
-mkdir -p "$HOME" "$proj" "$tmp/d" "$tmp/h"
+mkdir -p "$HOME" "$proj" "$tmp/d" "$tmp/h" "$tmp/pyproject"
+: > "$tmp/pyproject/pyproject.toml"
 # The hostile tool as docker ($tmp/d), as the host tools ($tmp/h) and as gradlew.
 cp "$hostile" "$tmp/d/docker"
-for name in go npm flutter python php xcrun; do cp "$hostile" "$tmp/h/$name"; done
+for name in go npm flutter python php xcrun pip-audit safety bandit; do cp "$hostile" "$tmp/h/$name"; done
 cp "$hostile" "$proj/gradlew"
 chmod +x "$tmp/d/docker" "$tmp/h"/* "$proj/gradlew"
 : > "$proj/manage.py"; : > "$proj/artisan"; : > "$proj/compose.yml"
@@ -42,7 +43,10 @@ printf '{}\n' > "$proj/package.json"; printf '{}\n' > "$proj/package-lock.json"
 # foxguard: the pinned version, and a scan that fails after the hostile text.
 pin="$(bash -c 'source "$1/helpers.sh"; shlib_import ci_defaults; printf %s "$CI_DEFAULT_FOXGUARD_VERSION"' _ "$ROOT_DIR" 2>/dev/null)"
 printf '#!/usr/bin/env bash\n[[ "${1:-}" == --version ]] && { echo "foxguard %s"; exit 0; }\nbash "%s"\nexit 2\n' "$pin" "$hostile" > "$tmp/h/foxguard"
-chmod +x "$tmp/h/foxguard"
+# gitleaks: the pinned version, then the hostile text with the exit code asked for.
+pin="$(bash -c 'source "$1/helpers.sh"; shlib_import ci_defaults; printf %s "$CI_DEFAULT_GITLEAKS_VERSION"' _ "$ROOT_DIR" 2>/dev/null)"
+printf '#!/usr/bin/env bash\n[[ "${1:-}" == version ]] && { echo "%s"; exit 0; }\nexec bash "%s"\n' "$pin" "$hostile" > "$tmp/h/gitleaks"
+chmod +x "$tmp/h/foxguard" "$tmp/h/gitleaks"
 
 commands() { tr '\r' '\n' <<<"$1" | awk -f "$ROOT_DIR/tests/fixtures/workflow_commands.awk"; }
 
@@ -64,7 +68,7 @@ check() {
   got="$(commands "$out")"
   [[ $rc -eq $want ]] || { bad=1; error "$label: exit $rc, want $want"; }
   [[ "$got" == "BLOCKS: 0" ]] || { bad=1; error "$label: want no command, got [$got] from:"$'\n'"$out"; }
-  for line in "$prefix: ::error::pwned" "$prefix: ##?error]x" "$prefix: ::notice::no final newline"; do
+  for line in "$prefix: ::error::pwned" "$prefix: ##?error]x" "$prefix: ::warning::after a CR" "$prefix: ::notice::no final newline"; do
     grep -x -F -- "$line" <<<"$out" >/dev/null || { bad=1; error "$label: no line [$line] in:"$'\n'"$out"; }
   done
   out="$(HOSTILE_RC="$want" "$@" 2>/dev/null)"
@@ -134,6 +138,29 @@ check "ci_security.sh, a foxguard scan that fails" 0 foxguard "${security[@]}" -
 : > "$proj/.foxguard.yml"
 check "ci_security.sh, foxguard with a config" 0 foxguard "${security[@]}" --skip-node
 check "ci_security.sh, docker" 0 npm-audit with_docker env SCRIPT_HELPERS_REPORT_ACTIVE=1 bash scripts/ci_security.sh --workdir "$proj" --skip-python --skip-gitleaks --skip-foxguard
+
+# The Python audits and gitleaks, on the host and in docker. Exit 1: the tool
+# exits 1, which is a finding, and --fail-on-findings counts it.
+: > "$proj/requirements.txt"
+security=(with_tools env SCRIPT_HELPERS_REPORT_ACTIVE=1 bash scripts/ci_security.sh --workdir "$proj" --no-docker --skip-node --skip-foxguard)
+for prefix in pip-audit safety bandit; do
+  check "ci_security.sh, $prefix" 0 "$prefix" "${security[@]}" --skip-gitleaks
+  check "ci_security.sh, $prefix, findings fail" 1 "$prefix" "${security[@]}" --skip-gitleaks --fail-on-findings
+done
+check "ci_security.sh, pip-audit on a pyproject.toml" 0 pip-audit with_tools env SCRIPT_HELPERS_REPORT_ACTIVE=1 bash scripts/ci_security.sh --workdir "$tmp/pyproject" --no-docker --skip-node --skip-foxguard --skip-gitleaks
+check "ci_security.sh, gitleaks, every file (--no-git)" 0 gitleaks "${security[@]}" --skip-python
+security_docker=(with_docker env SCRIPT_HELPERS_REPORT_ACTIVE=1 bash scripts/ci_security.sh --skip-node --skip-foxguard)
+check "ci_security.sh, docker, python audit" 0 python-audit "${security_docker[@]}" --workdir "$proj" --skip-gitleaks
+check "ci_security.sh, docker, python audit, findings fail" 1 python-audit "${security_docker[@]}" --workdir "$proj" --skip-gitleaks --fail-on-findings
+check "ci_security.sh, docker, gitleaks (--no-git)" 0 gitleaks "${security_docker[@]}" --workdir "$proj" --skip-python
+# Git mode needs a work tree: --fail-on-findings in one scans what git tracks.
+if command -v git >/dev/null 2>&1 && git init -q "$tmp/repo" 2>/dev/null; then
+  : > "$tmp/repo/requirements.txt"
+  check "ci_security.sh, gitleaks, git mode, findings fail" 1 gitleaks with_tools env SCRIPT_HELPERS_REPORT_ACTIVE=1 bash scripts/ci_security.sh --workdir "$tmp/repo" --no-docker --skip-node --skip-foxguard --skip-python --fail-on-findings
+  check "ci_security.sh, docker, gitleaks, git mode, findings fail" 1 gitleaks "${security_docker[@]}" --workdir "$tmp/repo" --skip-python --fail-on-findings
+else
+  note "SKIP: git not available; the gitleaks git-mode cases did not run"
+fi
 
 if [[ $failures -gt 0 ]]; then
   echo "[ci_untrusted_output_test] FAILED ($failures)" >&2
