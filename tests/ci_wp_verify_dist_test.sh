@@ -19,7 +19,12 @@ SCRIPT="$ROOT_DIR/scripts/ci_wp_verify_dist.sh"
 CLEAN="$ROOT_DIR/tests/fixtures/wp-plugin-clean"
 failures=0
 note()  { echo "[ci_wp_verify_dist_test] $*"; }
-error() { echo "[ci_wp_verify_dist_test][ERROR] $*" >&2; failures=$((failures+1)); }
+# A failure prints the output under test, hostile lines included. Shown so
+# that none runs as a workflow command in the log of the CI running this test.
+error() {
+  printf '%s\n' "[ci_wp_verify_dist_test][ERROR] $*" | tr '\r' '\n' | sed -e 's/##\[/##?/g' -e '2,$s/^/  | /' >&2
+  failures=$((failures+1))
+}
 
 if [[ ! -f "$SCRIPT" ]]; then
   error "$SCRIPT is missing"
@@ -356,6 +361,65 @@ run --dir "$CLEAN" --max-size-kb 12k
 expect 2 'not a whole number' "a bad number"
 run --help
 expect 0 'Usage: scripts/ci_wp_verify_dist.sh' "--help"
+
+# ---------------------------------------------------------------------------
+# 6. Payload text in the log runs no GitHub workflow command.
+# ---------------------------------------------------------------------------
+# commands: what a runner would run from $out, except the dist.* annotations
+# (see tests/fixtures/workflow_commands.awk). "BLOCKS: <n>" alone means none.
+commands() {
+  tr '\r' '\n' <<<"$out" | awk -v ours='^::(error|warning) (file=[^:]*,)?title=dist[.][a-z]+::' \
+    -f "$ROOT_DIR/tests/fixtures/workflow_commands.awk"
+}
+expect_commands() {   # <expected> <label>
+  local got; got="$(commands)"
+  if [[ "$got" == "$1" ]]; then note "ok: $2"; else error "$2: want [$1], got [$got] from:"$'\n'"$out"; fi
+}
+
+# An unzip stand-in that fails the way unzip does on a bad archive, naming
+# members: every shape of command, a CR-split line and no final newline.
+mkdir -p "$tmp/hostile/bin"
+cat > "$tmp/hostile/bin/unzip" <<'EOF'
+#!/usr/bin/env bash
+printf '::error::pwned\n##[error]x\n  ::add-mask::indented\nok\r::warning::after a CR\n::notice::no final newline'
+exit 9
+EOF
+chmod +x "$tmp/hostile/bin/unzip"
+: > "$tmp/hostile/bad.zip"
+out="$(PATH="$tmp/hostile/bin:$PATH" GITHUB_ACTIONS=true "$SCRIPT" --zip "$tmp/hostile/bad.zip" 2>&1)"; rc=$?
+expect 2 '^unzip: ::error::pwned$' "unzip log, CI: every line has the prefix"
+expect_commands "BLOCKS: 1" "unzip log, CI: one closed stop-commands block, no command outside it"
+expect 2 '^ci_wp_verify_dist: could not unpack ' "unzip log, CI: the next message starts its own line"
+out="$(PATH="$tmp/hostile/bin:$PATH" "$SCRIPT" --zip "$tmp/hostile/bad.zip" 2>&1)"; rc=$?
+expect_commands "BLOCKS: 0" "unzip log, no GITHUB_ACTIONS: no line is a command"
+expect 2 '^unzip: ##\?error\]x$' "unzip log: ##[ is broken"
+expect 2 '^ci_wp_verify_dist: could not unpack ' "unzip log: the next message starts its own line"
+
+# File and directory names from the payload, in messages. '##[' is a command
+# anywhere in a line; a newline in a name must not start a line.
+d="$tmp/hostile/##[error]x"
+mkdir -p "$tmp/hostile"; cp -R "$CLEAN" "$d"
+: > "$d/includes/##[error]y.bak"
+: > "$d/includes/a"$'\n'"::error::pwned.log"
+: > "$d/includes/b"$'\r'"::warning::cr.orig"
+run --dir "$d"
+expect 1 'ERROR \[dist.strays\] includes/##\?error\]y.bak: stray file' "names in messages: ##[ is broken"
+expect 1 'ERROR \[dist.strays\] includes/a\?::error::pwned.log: stray file' "names in messages: a newline is ?"
+expect_commands "BLOCKS: 0" "names in messages, no GITHUB_ACTIONS: no line is a command"
+GITHUB_ACTIONS=true run --dir "$d"
+expect 1 '^::error file=includes/a%0A%3A%3Aerror%3A%3Apwned.log,title=dist.strays::stray file$' "names in messages, CI: escaped inside the annotation"
+expect_commands "BLOCKS: 0" "names in messages, CI: no command but the annotations"
+make_zip "$tmp/hostile/named.zip" "$d"
+run --zip "$tmp/hostile/named.zip"
+expect 1 '\(slug: ##\?error\]x\)' "zip: the slug from the top-level directory is cleaned"
+expect_commands "BLOCKS: 0" "zip with hostile names: no line is a command"
+
+# A header value.
+d="$(copy_clean)"
+sed 's/^\( \* Version:\).*/\1 1.0##[error]v/' "$d/wp-plugin-clean.php" > "$d/main.new" && mv "$d/main.new" "$d/wp-plugin-clean.php"
+run --dir "$d"
+expect 1 "ERROR \[dist.version\] wp-plugin-clean.php: Version: '1.0##\?error\]v' is not a version number" "a header value: ##[ is broken"
+expect_commands "BLOCKS: 0" "a header value: no line is a command"
 
 if [[ $failures -gt 0 ]]; then
   echo "[ci_wp_verify_dist_test] $failures failure(s)" >&2

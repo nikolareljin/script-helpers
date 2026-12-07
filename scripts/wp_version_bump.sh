@@ -8,6 +8,7 @@
 #   --show                    Print every version source found, one per line:
 #                             kind<TAB>file<TAB>line<TAB>value. line is "-" when a
 #                             required source was not found. Writes nothing.
+#                             "##[" in a file name or value is printed as "##?".
 #   --workdir <dir>           Plugin directory (default: .).
 #   --main-file <file>        Main plugin file, relative to --workdir (default:
 #                             <dir name>.php, else the only root *.php with a
@@ -50,12 +51,17 @@ SCRIPT_HELPERS_DIR="${SCRIPT_HELPERS_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
 # shellcheck source=/dev/null
 source "${SCRIPT_HELPERS_DIR}/helpers.sh"
-shlib_import logging help
+shlib_import logging help guards
 
 usage() { show_help "${BASH_SOURCE[0]}"; }
-die2() { echo "wp_version_bump: $*" >&2; exit 2; }
+# The plugin is untrusted: its file names and version values are printed
+# through guards_clean, so none runs as a GitHub workflow command. --show is
+# read by a program and changes less: '##[' becomes '##?' (a command anywhere
+# in a line); a line starts with the kind, so '::' starts none.
+shown() { guards_clean "$1" 0; }
+die2() { echo "wp_version_bump: $(shown "$*")" >&2; exit 2; }
 problems=0
-problem() { echo "wp_version_bump: $*" >&2; problems=$((problems + 1)); }
+problem() { echo "wp_version_bump: $(shown "$*")" >&2; problems=$((problems + 1)); }
 
 workdir="."; main_file=""; readme=""; no_readme=false
 constant=""; constant_file=""; bump=""; show=false; dry_run=false
@@ -123,13 +129,13 @@ if [[ -z "$main_file" ]]; then
     if [[ ${#cands[@]} -eq 1 ]]; then
       main_file="${cands[0]}"
     elif [[ ${#cands[@]} -gt 1 ]]; then
-      echo "wp_version_bump: more than one root *.php has a Plugin Name: header (${cands[*]}): pass --main-file" >&2
+      echo "wp_version_bump: more than one root *.php has a Plugin Name: header ($(shown "${cands[*]}")): pass --main-file" >&2
       exit 1
     fi
   fi
 fi
 if [[ -z "$main_file" || ! -f "$workdir/$main_file" ]]; then
-  echo "wp_version_bump: main plugin file not found (${main_file:-$(basename "$workdir").php, or a root *.php with a Plugin Name: header})" >&2
+  echo "wp_version_bump: main plugin file not found ($(shown "${main_file:-$(basename "$workdir").php, or a root *.php with a Plugin Name: header}"))" >&2
   exit 1
 fi
 if [[ "$no_readme" != true && -z "$readme" ]]; then
@@ -240,7 +246,8 @@ done
 
 if [[ "$show" == true ]]; then
   for ((fi_ = 0; fi_ < ${#F_K[@]}; fi_++)); do
-    printf '%s\t%s\t%s\t%s\n' "${F_K[$fi_]}" "${F_F[$fi_]}" "${F_L[$fi_]}" "${F_V[$fi_]}"
+    sf="${F_F[$fi_]}"; sv="${F_V[$fi_]}"
+    printf '%s\t%s\t%s\t%s\n' "${F_K[$fi_]}" "${sf//##\[/##?}" "${F_L[$fi_]}" "${sv//##\[/##?}"
   done
   exit 0
 fi
@@ -267,13 +274,13 @@ for kind in header stable-tag constant package composer; do
   done
 done
 [[ $problems -eq 0 ]] || exit 1
-[[ -n "$current" ]] || { echo "wp_version_bump: $main_file: Version: is empty" >&2; exit 1; }
+[[ -n "$current" ]] || { echo "wp_version_bump: $(shown "$main_file"): Version: is empty" >&2; exit 1; }
 
 dec() { local v="${1#"${1%%[!0]*}"}"; printf '%s' "${v:-0}"; }
 case "$bump" in
   major|minor|patch)
     if [[ ! "$current" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-      echo "wp_version_bump: $main_file: Version: $current is not X.Y.Z: pass the new version (--bump X.Y.Z)" >&2
+      echo "wp_version_bump: $(shown "$main_file: Version: $current") is not X.Y.Z: pass the new version (--bump X.Y.Z)" >&2
       exit 1
     fi
     ma="$(dec "${BASH_REMATCH[1]}")"; mi="$(dec "${BASH_REMATCH[2]}")"; pa="$(dec "${BASH_REMATCH[3]}")"
@@ -301,10 +308,10 @@ targets=(); staged=(); i=0
 for ((x = 0; x < ${#F_K[@]}; x++)); do
   k="${F_K[$x]}"; f="${F_F[$x]}"; ln="${F_L[$x]}"; val="${F_V[$x]}"
   if [[ "$k" == stable-tag && "$val" == trunk ]]; then
-    echo "$f:$ln: Stable tag: trunk left as it is"; continue
+    echo "$(shown "$f"):$ln: Stable tag: trunk left as it is"; continue
   fi
   [[ "$val" == "$new" ]] && continue
-  echo "$f:$ln: $(label "$k") $val -> $new"
+  echo "$(shown "$f:$ln: $(label "$k") $val") -> $new"
   path="$workdir/$f"
   if [[ -L "$path" ]]; then problem "$f is a symlink: not rewritten"; continue; fi
   # One file can hold two sources (the header and the constant): stage it once,

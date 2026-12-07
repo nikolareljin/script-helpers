@@ -62,8 +62,10 @@ shlib_import logging help guards
 source "${SCRIPT_HELPERS_DIR}/lib/ci_defaults.sh"
 
 usage() { show_help "${BASH_SOURCE[0]}"; }
-die2() { echo "ci_wp_make_pot: $*" >&2; exit 2; }
-die3() { echo "ci_wp_make_pot: $*: POT NOT generated" >&2; exit 3; }
+die2() { echo "ci_wp_make_pot: $(guards_clean "$*" 0)" >&2; exit 2; }
+die3() { echo "ci_wp_make_pot: $(guards_clean "$*" 0): POT NOT generated" >&2; exit 3; }
+# Paths as they are printed: a '::' or '##[' in one is no workflow command.
+shown() { guards_clean "$1" 0; }
 
 for r in pot.min-strings pot.headers; do guards_rule_register "$r" error || exit 2; done
 
@@ -173,7 +175,7 @@ if [[ "$runner" == wp ]]; then
   command -v wp >/dev/null 2>&1 || die3 "wp is not installed (--runner wp)"
   root_arg=()
   [[ "$(id -u)" != 0 ]] || root_arg=(--allow-root)
-  echo "Running wp i18n make-pot on $dir"
+  echo "Running wp i18n make-pot on $(shown "$dir")"
   ( cd "$tmp/out" && WP_CLI_CONFIG_PATH="$tmp/wp-cli.yml" \
       wp "${make_pot_args[@]}" "${root_arg[@]+"${root_arg[@]}"}" "$dir" "$tmp/out/new.pot" ) \
     >"$tmp/make-pot.log" 2>&1 || rc=$?
@@ -182,7 +184,7 @@ else
   # --mount, not -v: a ':' in the path splits a -v spec. Its fields are CSV,
   # so a path with a comma is quoted; one with a double quote is refused.
   case "$dir$tmp" in *\"*|*[[:cntrl:]]*) die2 "docker cannot mount a path with a double quote or control character: $dir" ;; esac
-  echo "Running wp i18n make-pot on $dir in $image"
+  echo "Running wp i18n make-pot on $(shown "$dir") in $image"
   # The host user, so the POT is not owned by root; the source read-only.
   # The work dir is the empty /out, not the plugin (see above). The network
   # stays on: make-pot fetches block-i18n.json from develop.svn.wordpress.org
@@ -195,17 +197,9 @@ else
     >"$tmp/make-pot.log" 2>&1 || rc=$?
 fi
 # wp-cli's own output (audit warnings, errors) on every run. The plugin
-# controls file names and strings in it, so no line may start a GitHub
-# workflow command: CR becomes LF, every line gets a visible prefix, and in
-# Actions the block sits between ::stop-commands:: and its random token.
-token=""
-if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
-  token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-  [[ ${#token} -eq 32 ]] || token="mkpot$$$RANDOM$RANDOM$RANDOM"
-  echo "::stop-commands::$token" >&2
-fi
-tr '\r' '\n' < "$tmp/make-pot.log" | sed 's/^/make-pot: /' >&2
-[[ -z "$token" ]] || echo "::$token::" >&2
+# controls file names and strings in it, so no line may be a GitHub workflow
+# command: see guards_log_untrusted in lib/guards.sh.
+guards_log_untrusted make-pot "$tmp/make-pot.log"
 [[ $rc -eq 0 ]] || die3 "wp i18n make-pot failed (exit $rc)"
 [[ -s "$tmp/out/new.pot" ]] || die3 "wp i18n make-pot wrote no POT"
 
@@ -275,18 +269,18 @@ if [[ -f "$pot" ]]; then
 fi
 changed=false
 if [[ "$same" == true ]]; then
-  echo "POT unchanged: $pot ($count strings)"
+  echo "POT unchanged: $(shown "$pot") ($count strings)"
 elif [[ "$withhold" == true ]]; then
-  echo "POT NOT replaced: $pot (an error-level rule failed)"
+  echo "POT NOT replaced: $(shown "$pot") (an error-level rule failed)"
 else
-  mkdir -p -- "$pot_dir" || { echo "ci_wp_make_pot: could not create the directory of $pot" >&2; exit 3; }
+  mkdir -p -- "$pot_dir" || { echo "ci_wp_make_pot: could not create the directory of $(shown "$pot")" >&2; exit 3; }
   # Checked again now that mkdir has made the missing directories. Written in
   # place: the checked-out tree does not change during the run, and git holds
   # the previous copy.
   pot_inside || die2 "refusing --pot outside the plugin directory, or through a symlink: $pot"
-  cat "$tmp/new.pot" > "$pot" || { echo "ci_wp_make_pot: could not write $pot" >&2; exit 3; }
+  cat "$tmp/new.pot" > "$pot" || { echo "ci_wp_make_pot: could not write $(shown "$pot")" >&2; exit 3; }
   changed=true
-  echo "POT updated: $pot ($count strings)"
+  echo "POT updated: $(shown "$pot") ($count strings)"
 fi
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   printf 'changed=%s\nstrings=%s\n' "$changed" "$count" >> "$GITHUB_OUTPUT"

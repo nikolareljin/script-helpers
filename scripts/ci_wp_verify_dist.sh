@@ -67,6 +67,10 @@
 #
 # The payload must not configure its own checks, so a .wp-guards.yml inside it
 # is ignored (it is a dotfile and fails dist.dotfiles anyway).
+#
+# The payload is untrusted, and its file names and header values are printed.
+# None may run as a GitHub workflow command: unzip's output goes through
+# guards_log_untrusted, every other value through guards_clean or guards_fail.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -77,7 +81,7 @@ source "${SCRIPT_HELPERS_DIR}/helpers.sh"
 shlib_import logging help guards
 
 usage() { show_help "${BASH_SOURCE[0]}"; }
-die2() { echo "ci_wp_verify_dist: $*" >&2; exit 2; }
+die2() { echo "ci_wp_verify_dist: $(guards_clean "$*" 0)" >&2; exit 2; }
 
 RULES="dist.forbidden dist.dotfiles dist.symlinks dist.strays dist.required dist.version dist.size dist.pot dist.secrets dist.manifest"
 for r in $RULES; do guards_rule_register "$r" error || exit 2; done
@@ -140,7 +144,7 @@ trap 'if [[ ${BASHPID-$$} == "$$" ]]; then rm -rf -- "$tmp"; fi' EXIT
 root="$dir"
 if [[ -n "$zip" ]]; then
   mkdir "$tmp/unz"
-  unzip -q "$zip" -d "$tmp/unz" >"$tmp/unzip.log" 2>&1 || { cat "$tmp/unzip.log" >&2; die2 "could not unpack $zip"; }
+  unzip -q "$zip" -d "$tmp/unz" >"$tmp/unzip.log" 2>&1 || { guards_log_untrusted unzip "$tmp/unzip.log"; die2 "could not unpack $zip"; }
   # A WordPress zip holds one top-level <slug>/ directory. Anything else is
   # checked as it is (the main file must then be at the zip root).
   top=()
@@ -153,7 +157,8 @@ if [[ -n "$zip" ]]; then
   fi
 fi
 [[ -n "$slug" ]] || slug="$(basename "$root")"
-echo "Checking $([[ -n "$zip" ]] && echo "$zip" || echo "$root") (slug: $slug)"
+# With a zip the slug is the name of its top-level directory.
+echo "Checking $(guards_clean "$([[ -n "$zip" ]] && echo "$zip" || echo "$root")" 0) (slug: $(guards_clean "$slug"))"
 
 # list_paths <root> <find args...>: relative paths, NUL separated, sorted.
 list_paths() {
@@ -441,7 +446,7 @@ if [[ -n "$manifest" ]]; then
   case "$(cd "$(dirname "$manifest")" 2>/dev/null && pwd)/" in
     "$root"/*|"${dir:-/nonexistent-dir}"/*) guards_fail dist.manifest "manifest path is inside the payload" "$manifest" ;;
     *) if cat "$tmp/manifest" 2>/dev/null > "$manifest"; then
-         echo "Manifest: $manifest ($(wc -l < "$tmp/manifest" | tr -d ' ') files)"
+         echo "Manifest: $(guards_clean "$manifest" 0) ($(wc -l < "$tmp/manifest" | tr -d ' ') files)"
        else
          guards_fail dist.manifest "could not write the manifest" "$manifest"
        fi ;;

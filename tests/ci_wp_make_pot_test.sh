@@ -18,7 +18,12 @@ cd "$ROOT_DIR" || exit 1
 SCRIPT="$ROOT_DIR/scripts/ci_wp_make_pot.sh"
 failures=0
 note()  { echo "[ci_wp_make_pot_test] $*"; }
-error() { echo "[ci_wp_make_pot_test][ERROR] $*" >&2; failures=$((failures+1)); }
+# A failure prints the output under test, hostile lines included. Shown so
+# that none runs as a workflow command in the log of the CI running this test.
+error() {
+  printf '%s\n' "[ci_wp_make_pot_test][ERROR] $*" | tr '\r' '\n' | sed -e 's/##\[/##?/g' -e '2,$s/^/  | /' >&2
+  failures=$((failures+1))
+}
 
 if [[ ! -f "$SCRIPT" ]]; then
   error "$SCRIPT is missing"
@@ -59,6 +64,7 @@ printf '%s\n' "$@" > "${STUB_ARGS:-/dev/null}"
 printf 'cwd=%s\nconfig=%s\n' "$PWD" "${WP_CLI_CONFIG_PATH:-}" > "${STUB_ARGS:-/dev/null}.env"
 [[ -z "${STUB_FAIL:-}" ]] || { echo "Error: stub failure" >&2; exit 1; }
 [[ -z "${STUB_INJECT:-}" ]] || printf 'Warning: in x.php\n::error::pwned\rok\r::add-mask::y\n' >&2
+[[ -z "${STUB_NONL:-}" ]] || printf '##[error]x\n  ::add-mask::indented\n::notice::no final newline' >&2
 [[ -z "${STUB_EMPTY:-}" ]] || exit 0
 y="${STUB_YEAR:-2026}"
 {
@@ -307,6 +313,36 @@ else
   note "ok: CI: ::error::pwned reaches stderr only with a prefix"
 fi
 grep -Fq 'make-pot: ::error::pwned' <<<"$errs" && note "ok: wp-cli line shown with its prefix" || error "prefixed line missing:"$'\n'"$errs"
+
+# commands: what a runner would run from $out, except the pot.* annotations
+# (see tests/fixtures/workflow_commands.awk). "BLOCKS: <n>" alone means none.
+commands() {
+  tr '\r' '\n' <<<"$out" | awk -v ours='^::(error|warning) (file=[^:]*,)?title=pot[.][a-z-]+::' \
+    -f "$ROOT_DIR/tests/fixtures/workflow_commands.awk"
+}
+expect_commands() {   # <expected> <label>
+  local got; got="$(commands)"
+  if [[ "$got" == "$1" ]]; then note "ok: $2"; else error "$2: want [$1], got [$got] from:"$'\n'"$out"; fi
+}
+# Every shape of command, a CR-split line, and a log without a final newline:
+# the resume token must still be a line of its own, or commands stay off for
+# the rest of the job.
+STUB_INJECT=1 STUB_NONL=1 GITHUB_ACTIONS=true run "${ARGS[@]}"
+expect 0 '^make-pot: ::notice::no final newline$' "CI: a log without a final newline: the last line ends there"
+expect_commands "BLOCKS: 1" "CI: a log without a final newline: one closed stop-commands block, no command outside it"
+expect 0 '^POT (updated|unchanged): ' "CI: the line after the log starts its own line"
+STUB_INJECT=1 STUB_NONL=1 run "${ARGS[@]}"
+expect 0 '^make-pot: ##\?error\]x$' "no GITHUB_ACTIONS: ##[ in the log is broken"
+expect_commands "BLOCKS: 0" "no GITHUB_ACTIONS: no line of the log is a command"
+STUB_INJECT=1 STUB_NONL=1 STUB_STRINGS=0 GITHUB_ACTIONS=true run "${ARGS[@]}"
+expect 1 '^::error file=.*title=pot.min-strings::' "CI: an annotation after the log still runs"
+expect_commands "BLOCKS: 1" "CI: a failed rule after a hostile log: no command but the annotation"
+# A path in a message.
+mkdir -p "$tmp/##[error]d"; cp -R "$plugin" "$tmp/##[error]d/my-plugin"
+run --slug my-plugin --name "My Plugin" --bugs-url https://example.com/issues --dir "$tmp/##[error]d/my-plugin"
+expect 0 'POT (updated|unchanged): .*/##\?error\]d/my-plugin/languages/my-plugin.pot' "a path in a message: ##[ is broken"
+expect_commands "BLOCKS: 0" "a path in a message: no line is a command"
+if [[ -s "$tmp/##[error]d/my-plugin/languages/my-plugin.pot" ]]; then note "ok: the POT is written to the real path"; else error "POT missing under a path with ##["; fi
 
 # ---------------------------------------------------------------------------
 # 8. Real wp-cli (host wp, or the default image when already pulled).
