@@ -696,6 +696,16 @@ if [[ "$(sort -u <<<"$toks" | grep -c .)" == "$blocks" ]]; then note "ok: CI: a 
 # The assertion output has no final newline: the token still closes on a line
 # of its own.
 if grep -E '^assert: last line without a newline$' <<<"$all" >/dev/null; then note "ok: CI: a log without a final newline does not hold the token"; else error "CI: the last log line swallowed the token:"$'\n'"$all"; fi
+# The same log, read as the runner reads it by the checker the other guard
+# tests use: nothing but the rule annotations is a command.
+cmds="$(tr '\r' '\n' <<<"$all" | awk -v ours='^::(error|warning) title=smoke\.' -f "$ROOT_DIR/tests/fixtures/workflow_commands.awk")"
+if [[ "$cmds" == "BLOCKS: $blocks" ]]; then note "ok: CI: the shared workflow command checker finds none"; else error "CI: the checker reports:"$'\n'"$cmds"; fi
+# Plugin text and annotations share stdout: on two streams an annotation
+# could land inside a stop-commands block.
+rm -rf -- "$tmp/rec" "$tmp/state"; mkdir -p "$tmp/rec" "$tmp/state"
+errs="$(GITHUB_ACTIONS=true PATH="$tmp/dockerbin:$BASE_PATH" STUB_REC="$tmp/rec" STUB_STATE="$tmp/state" STUB_BIN="$tmp/bin" \
+  "$BASH_BIN" "$SCRIPT" "${ARGS[@]}" --rule-level smoke.multisite=off 2>&1 >/dev/null)"
+if [[ -z "$errs" ]]; then note "ok: CI: nothing of a run goes to stderr"; else error "CI: on stderr:"$'\n'"$errs"; fi
 unset STUB_LOG_ACTIVE STUB_WP_STDERR STUB_LEFTOVERS
 # Outside Actions: the same prefixes, no stop-commands.
 STUB_WP_STDERR='::error::from wp\n' run "${ARGS[@]}"

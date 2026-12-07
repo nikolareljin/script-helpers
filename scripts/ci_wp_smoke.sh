@@ -94,8 +94,8 @@ shlib_import logging help guards
 source "${SCRIPT_HELPERS_DIR}/lib/ci_defaults.sh"
 
 usage() { show_help "${BASH_SOURCE[0]}"; }
-die2() { echo "ci_wp_smoke: $*" >&2; exit 2; }
-die3() { echo "ci_wp_smoke: $*: smoke test NOT run to the end" >&2; exit 3; }
+die2() { echo "ci_wp_smoke: $(guards_clean "$*" 0)" >&2; exit 2; }
+die3() { echo "ci_wp_smoke: $(guards_clean "$*" 0): smoke test NOT run to the end" >&2; exit 3; }
 
 RULES="smoke.activate smoke.pages smoke.php-notices smoke.php-deprecated smoke.rest smoke.assert smoke.uninstall smoke.multisite"
 for r in $RULES; do
@@ -130,18 +130,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# clean <text> [max]: the text as it may be printed: control and non-ASCII
-# bytes become '?', '::' becomes ':?' and '##[' becomes '##?', at most <max>
-# characters (default 80). Every value read from the stack goes through here,
-# so none can be or start a workflow command ('::name::' or '##[name]').
-# The byte range ' -~', not [:print:]: busybox tr takes no class with -c.
-clean() {
-  local s
-  s="$(printf '%s' "$1" | LC_ALL=C tr -c ' -~' '?')"
-  s="${s//::/:?}"
-  s="${s//##\[/##?}"
-  printf '%s' "${s:0:${2:-80}}"
-}
+# clean <text> [max]: the text as it may be printed (guards_clean in
+# lib/guards.sh): no control or non-ASCII byte, no '::', no '##[', at most
+# <max> characters (default 80). Every value read from the stack goes through
+# here, so none can be or start a workflow command.
+clean() { guards_clean "$1" "${2:-80}"; }
 
 for v in "$dir" "$slug" "$wp_image" "$db_image" "$cli_image" "$assert" "$wait_seconds" \
          "${namespaces[@]+"${namespaces[@]}"}" "${prefixes[@]+"${prefixes[@]}"}"; do
@@ -285,30 +278,18 @@ BASE_URL=http://localhost
 COOKIES=/tmp/wp-smoke-cookies
 EXEC_WP=(exec -T -w / -e WP_CLI_CONFIG_PATH=/dev/null wpcli wp "--path=$WP_ROOT")
 
-# show_log <prefix>: its standard input on stdout. The plugin controls that
-# text, so no line may start a GitHub workflow command: CR becomes LF, every
-# line gets a visible prefix, and in Actions the block sits between
-# ::stop-commands:: and its random token.
-show_log() {
-  local prefix="$1" token=""
-  cat > "$tmp/log"
-  [[ -s "$tmp/log" ]] || return 0
-  if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
-    token="$(random_hex)" || token="wpsmoke$$$RANDOM$RANDOM$RANDOM"
-    echo "::stop-commands::$token"
-  fi
-  tr '\r' '\n' < "$tmp/log" | sed "s/^/$prefix: /"
-  # On a line of its own: a log without a final newline would otherwise hold
-  # the token on its last line, and commands would stay off for the job.
-  [[ -z "$token" ]] || printf '\n::%s::\n' "$token"
-}
+# show_log <prefix> <file>...: the files, which hold text the plugin controls,
+# so that no line is a GitHub workflow command: see guards_log_untrusted in
+# lib/guards.sh. On stdout, where the rule annotations go: on two streams an
+# annotation could land inside a ::stop-commands:: block and be lost.
+show_log() { guards_log_untrusted "$@" 2>&1; }
 
 # show_wp <err|all>: the last wp run's stderr, or its stdout and stderr.
 show_wp() {
   if [[ "$1" == all ]]; then
-    cat "$tmp/run.out" "$tmp/run.err" | show_log wp
+    show_log wp "$tmp/run.out" "$tmp/run.err"
   else
-    show_log wp < "$tmp/run.err"
+    show_log wp "$tmp/run.err"
   fi
 }
 
@@ -350,7 +331,7 @@ read_report() {
 # show_answer: the start of the last report answer, when it was no report.
 show_answer() {
   head -c 2000 "$tmp/run.out" > "$tmp/answer" 2>/dev/null || true
-  show_log answer < "$tmp/answer"
+  show_log answer "$tmp/answer"
 }
 
 # http_code <curl arguments>: the HTTP status of one request made inside the
@@ -474,7 +455,7 @@ check_log() {
   [[ $d -le 20 ]] || fail smoke.php-deprecated "debug.log$where: $((d - 20)) more deprecation lines"
   if [[ "$shown" == true ]]; then
     tail -n "+$((LOG_FROM + 1))" "$tmp/debug.log" | tail -n 200 > "$tmp/debug.part"
-    show_log debug.log < "$tmp/debug.part"
+    show_log debug.log "$tmp/debug.part"
   fi
   log_mark
 }
@@ -484,7 +465,7 @@ echo "Smoke test of plugin $slug ($root)"
 echo "Images: $wp_image, $db_image, $cli_image; compose project $project"
 stack_started=true
 if ! dc up -d > "$tmp/up.log" 2>&1; then
-  show_log compose < "$tmp/up.log"
+  show_log compose "$tmp/up.log"
   die3 "docker compose up failed"
 fi
 
@@ -584,7 +565,7 @@ if [[ -n "$assert_abs" ]] && ! is_off smoke.assert; then
     WP_SMOKE_COOKIES="$COOKIES" WP_SMOKE_SLUG="$slug" WP_SMOKE_PROJECT="$project" \
     WP_SMOKE_COMPOSE_FILE="$compose_file" \
     "${assert_cmd[@]}" < /dev/null > "$tmp/assert.log" 2>&1 || rc=$?
-  show_log assert < "$tmp/assert.log"
+  show_log assert "$tmp/assert.log"
   [[ $rc -eq 0 ]] || fail smoke.assert "$assert exited $rc"
   guards_pass smoke.assert
 fi
