@@ -16,7 +16,7 @@ Two kinds of runner:
 
 | Stack | Scripts | Guide |
 |---|---|---|
-| WordPress | `ci_wp_build.sh`, `ci_wp_verify_dist.sh`, `wp_version_bump.sh`, `ci_wp_release_gate.sh`, `ci_wp_phpunit.sh`, `ci_wp_plugin_check.sh` | [below](#wordpress) |
+| WordPress | `ci_wp_build.sh`, `ci_wp_verify_dist.sh`, `wp_version_bump.sh`, `ci_wp_release_gate.sh`, `ci_wp_make_pot.sh`, `ci_wp_plugin_meta_check.sh`, `ci_wp_phpunit.sh`, `ci_wp_plugin_check.sh` | [below](#wordpress) |
 | Laravel and PHP | `ci_laravel.sh`, `local_test_php.sh` | [Usage](usage.md#reusable-workflow-helper-scripts) |
 | Pimcore | `ci_pimcore_bundle_check.sh` | [below](#pimcore) |
 | Django | `ci_django.sh` | [Usage](usage.md#reusable-workflow-helper-scripts) |
@@ -197,6 +197,64 @@ Exit codes: 0 the POT is current or was replaced; 1 an error-level rule
 failed and the POT was not replaced; 2 bad arguments; 3 the POT could not be
 generated or written (no wp and no docker, or `make-pot` failed), at any
 level.
+
+### Check the plugin metadata: `ci_wp_plugin_meta_check.sh`
+
+Checks the plugin header, `readme.txt` and the tree against the plugin
+directory requirements Plugin Check does not cover, and reports every
+violation. No PHP runs and no WordPress is needed: the header (the first 8 KB
+of the main file) and the readme are parsed as text.
+
+```bash
+scripts/ci_wp_plugin_meta_check.sh --dir . --json build/meta-check.json
+scripts/ci_wp_plugin_meta_check.sh --dir . --exclude tests --rule-level meta.uninstall=off
+```
+
+| Rule | Default | Fails on |
+|---|---|---|
+| `meta.text-domain` | error | `Text Domain:` missing or not the slug; `Domain Path:` set to anything but `/languages`, or missing while `languages/` exists. |
+| `meta.requires` | error | `Requires at least:` or `Requires PHP:` missing from the header or the readme, not a version number, or different in the two. |
+| `meta.tested-up-to` | error | no `Tested up to:` version in the readme. |
+| `meta.stable-tag` | error | readme `Stable tag:` missing or different from header `Version:`. `trunk` passes. |
+| `meta.license` | error | header `License:` missing or not a known GPL-compatible license (GPL, LGPL, AGPL, MIT, BSD 2/3-clause, Apache 2.0, MPL 2.0, ISC, Unlicense, CC0, zlib, WTFPL, Artistic 2.0, Boost, public domain) in any common spelling; the same for a readme `License:` line. |
+| `meta.license-file` | warn | a root `LICENSE`, `LICENSE.txt`, `LICENSE.md` or `COPYING` (any case) holds another license than the header names, for example an MIT text under `License: GPLv2 or later`, or a GPL 3 text under a GPL 2 header. A text it does not recognize passes. |
+| `meta.readme-sections` | error | no `== Description ==`, `== Installation ==` or `== Changelog ==` (`## Title` counts). |
+| `meta.external-services` | error | PHP calls `wp_remote_get/post/head/request/fopen`, `wp_safe_remote_*`, `curl_init` or `curl_multi_init`, and the readme has no heading that starts with "External services" or "Third-party services". The first call is named with file and line. |
+| `meta.uninstall` | warn | no `uninstall.php` and no `register_uninstall_hook()` call. |
+| `meta.pot` | error | the plugin has translatable strings (`__()`, `_e()`, `_n()`, `esc_html__()` and the like in PHP, or a script that names `@wordpress/i18n` or `wp.i18n`) and `languages/<slug>.pot` is missing or holds only its header. |
+| `meta.dev-leftovers` | error | `*.log *.bak *~ *.orig *.rej *.swp *.swo *.tmp .DS_Store Thumbs.db error_log __MACOSX` anywhere. |
+
+- The slug is the directory name; pass `--slug` when the checkout has another
+  name. The main file is `<slug>.php`, else the first root PHP file with a
+  `Plugin Name:` header, or `--main-file`.
+- `.git`, `node_modules` and `vendor` are never scanned. `--exclude <dir>`
+  (repeatable, relative to `--dir`) skips more for `meta.external-services`,
+  `meta.uninstall`, `meta.pot` and `meta.dev-leftovers`. These rules match
+  text: a line that starts as a comment is left out, a call inside a string
+  is not.
+- `meta.dev-leftovers` holds what is wrong in a repository checkout and a
+  package alike. Names that are fine in a repository (`tests/`,
+  `composer.json`, `*.test.js`, dotfiles) are left to `dist.forbidden`,
+  `dist.dotfiles` and `dist.strays` of `ci_wp_verify_dist.sh`, which checks
+  the package.
+- Levels come from `lib/guards.sh`, as for `ci_wp_verify_dist.sh`;
+  `--rule-level meta.uninstall=off` skips a rule by name. The `.wp-guards.yml`
+  read is the one in the current directory: one in `--dir` is read only when
+  the script runs from there.
+- `--json <file>` writes `{"tool", "slug", "ok", "checks"}`. `checks` maps each
+  rule id to `ok`, `level`, `status` (`pass`, `fail`, `off`) and `message`
+  (every failure, joined with `; `). `ok` is false only for a failure at
+  `error`. The text is printable ASCII: other bytes are `?`.
+- The plugin is untrusted input. No symlink is read or followed (a symlinked
+  readme, `LICENSE` or `languages/` counts as missing), a file name with a
+  control character is refused (exit 2), and a value from a file is printed
+  with control and non-ASCII bytes as `?`, cut to 80 characters, so it cannot
+  start a workflow command. In GitHub Actions failures are annotations with a
+  path relative to the workspace.
+
+Exit codes: 0 every error-level rule passed; 1 an error-level rule failed;
+2 bad arguments, a missing `--dir`, no main plugin file, a control character
+in a file name, or a `--json` file that cannot be written.
 
 ### Run the tests: `ci_wp_phpunit.sh`
 

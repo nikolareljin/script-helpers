@@ -1821,6 +1821,45 @@ ENVIRONMENT:
   PLUGIN_CHECK_RETRY_DELAY       Seconds before retry n is n x this, 0-999 (default: 5).
 ```
 
+### `scripts/ci_wp_plugin_meta_check.sh`
+
+Check a WordPress plugin's header, readme.txt and tree against the plugin directory requirements Plugin Check does not cover.
+
+```text
+Usage: scripts/ci_wp_plugin_meta_check.sh [--dir <path>] [options]
+  --dir <path>              Plugin directory (default: the current directory).
+  --slug <slug>             Plugin slug (default: the directory name).
+  --main-file <file>        Main plugin file in --dir (default: <slug>.php, else the
+                            first root *.php with a "Plugin Name:" header).
+  --exclude <dir>           Directory, relative to --dir, that the source rules and
+                            meta.dev-leftovers skip, e.g. tests. Repeatable. .git,
+                            node_modules and vendor are always skipped.
+  --json <file>             Also write the result as JSON: for every rule its
+                            level, status and message.
+  --level <error|warn|off>  Level for every rule not set by id.
+  --rule-level <id=level>   Level for one rule; off skips it. Repeatable.
+  --config <file>           Rule levels file (default: .wp-guards.yml in the current
+                            directory).
+  -h, --help                Show this help message.
+```
+
+Exit codes:
+
+```text
+0  Every error-level rule passed (also -h/--help).
+1  An error-level rule failed.
+2  Bad input: unknown option, an option without its value, a bad level, slug,
+--exclude or --main-file, a missing --dir, no main plugin file, a control
+character in a file name, a tree that could not be listed, or a --json
+file that cannot be written or lies behind a symlink.
+```
+
+Example:
+
+```text
+  scripts/ci_wp_plugin_meta_check.sh --dir . --json build/meta-check.json --rule-level meta.uninstall=off
+```
+
 ### `scripts/ci_wp_release_gate.sh`
 
 Check that every version source of a WordPress plugin matches the release branch or tag.
