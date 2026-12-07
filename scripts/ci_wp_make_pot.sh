@@ -264,9 +264,14 @@ guards_pass pot.headers
 
 # -------------------------------------------------------------------- write
 same=false
-if [[ -f "$pot" ]] && [[ "$(wc -c < "$pot")" == "$(wc -c < "$tmp/new.pot")" ]] \
-   && [[ "$(< "$pot")" == "$(< "$tmp/new.pot")" ]]; then
-  same=true
+# CR is dropped before comparing: a POT checked out with CRLF (autocrlf on
+# Windows) holds the same strings and must not be rewritten on every run.
+if [[ -f "$pot" ]]; then
+  tr -d '\r' < "$pot" > "$tmp/old.pot" || die3 "could not read $pot"
+  if [[ "$(wc -c < "$tmp/old.pot")" == "$(wc -c < "$tmp/new.pot")" ]] \
+     && [[ "$(< "$tmp/old.pot")" == "$(< "$tmp/new.pot")" ]]; then
+    same=true
+  fi
 fi
 changed=false
 if [[ "$same" == true ]]; then

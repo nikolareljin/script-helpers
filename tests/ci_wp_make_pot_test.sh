@@ -178,6 +178,13 @@ if [[ -z "$(find "$POT" -newer "$tmp/first.pot")" ]] && cmp -s "$POT" "$tmp/firs
 else
   error "unchanged POT was rewritten"
 fi
+# A CRLF checkout of the same POT is not rewritten either.
+sed 's/$/\r/' "$tmp/first.pot" > "$POT"
+cp "$POT" "$tmp/crlf.pot"
+run "${ARGS[@]}"
+expect 0 'POT unchanged' "CRLF checkout of the same POT: unchanged"
+if cmp -s "$POT" "$tmp/crlf.pot"; then note "ok: CRLF POT not rewritten"; else error "CRLF POT was rewritten"; fi
+cp "$tmp/first.pot" "$POT"
 GITHUB_OUTPUT="$tmp/gh.out" run "${ARGS[@]}"
 file_has "$tmp/gh.out" '^changed=false$' "GITHUB_OUTPUT changed=false"
 file_has "$tmp/gh.out" '^strings=13$' "GITHUB_OUTPUT strings=13"
