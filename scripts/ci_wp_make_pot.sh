@@ -8,7 +8,7 @@
 #   --bugs-url <url>          http(s) URL for Report-Msgid-Bugs-To.
 #   --dir <path>              Plugin source directory (default: the current directory).
 #   --pot <path>              POT to write (default: <dir>/languages/<slug>.pot). Must
-#                             end in .pot; no .. parts; no symlink as it or its directory.
+#                             end in .pot, have no .. parts and resolve inside --dir.
 #   --exclude <list>          Comma-separated paths for wp i18n make-pot --exclude,
 #                             added to wp-cli's own defaults. Repeatable.
 #   --min-strings <N>         Fewest strings the new POT needs before it replaces the
@@ -26,7 +26,7 @@
 #   1  An error-level rule failed; the POT was not replaced.
 #   2  Bad arguments: unknown option, an option without its value, a missing
 #      --slug, --name or --bugs-url, a bad slug, name, URL, number or level, a
-#      missing --dir, a bad --pot or a symlinked POT, or a --dir docker cannot mount.
+#      missing --dir, a bad --pot or one outside --dir, or a --dir docker cannot mount.
 #   3  The POT could not be generated: neither wp nor docker is available, or
 #      wp i18n make-pot failed or wrote no POT, or the POT could not be
 #      written. No level lowers this.
@@ -121,7 +121,20 @@ case "/$pot/" in */../*|*/./*|*[[:cntrl:]]*) die2 "bad --pot: $pot (no . or .. p
 # The plugin is untrusted: a languages/ symlink or a POT symlink would send
 # the write somewhere else.
 pot_dir="$(dirname -- "$pot")"
-[[ ! -L "$pot" && ! -L "$pot_dir" ]] || die2 "refusing a symlink as the POT or its directory: $pot"
+root_phys="$(cd -P -- "$dir" && pwd -P)" || die2 "cannot resolve --dir: $dir"
+# pot_inside: the POT is no symlink, and the deepest existing directory on its
+# path resolves (symlinks followed, bash 3.2: no realpath -m) inside the
+# physical --dir. A symlink anywhere above, such as languages -> ~/.ssh with
+# --pot languages/x/y.pot, resolves outside and is refused.
+pot_inside() {
+  local up="$pot_dir" phys
+  [[ ! -L "$pot" && ! -L "$pot_dir" ]] || return 1
+  while [[ ! -d "$up" ]]; do up="$(dirname -- "$up")"; done
+  phys="$(cd -P -- "$up" && pwd -P)" || return 1
+  case "$phys/" in "$root_phys"/*) return 0 ;; esac
+  return 1
+}
+pot_inside || die2 "refusing --pot outside the plugin directory, or through a symlink: $pot"
 
 # Every rule level is checked now, before minutes of extraction.
 guards_level pot.min-strings >/dev/null || exit 2
@@ -262,8 +275,10 @@ elif [[ "$withhold" == true ]]; then
   echo "POT NOT replaced: $pot (an error-level rule failed)"
 else
   mkdir -p -- "$pot_dir" || { echo "ci_wp_make_pot: could not create the directory of $pot" >&2; exit 3; }
-  # In place, not a temp file and mv: the POT and its directory were checked
-  # not to be symlinks above, and git holds the previous copy.
+  # Checked again now that mkdir has made the missing directories. Written in
+  # place: the checked-out tree does not change during the run, and git holds
+  # the previous copy.
+  pot_inside || die2 "refusing --pot outside the plugin directory, or through a symlink: $pot"
   cat "$tmp/new.pot" > "$pot" || { echo "ci_wp_make_pot: could not write $pot" >&2; exit 3; }
   changed=true
   echo "POT updated: $pot ($count strings)"
