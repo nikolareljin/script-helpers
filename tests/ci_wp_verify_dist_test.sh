@@ -19,7 +19,12 @@ SCRIPT="$ROOT_DIR/scripts/ci_wp_verify_dist.sh"
 CLEAN="$ROOT_DIR/tests/fixtures/wp-plugin-clean"
 failures=0
 note()  { echo "[ci_wp_verify_dist_test] $*"; }
-error() { echo "[ci_wp_verify_dist_test][ERROR] $*" >&2; failures=$((failures+1)); }
+# A failure prints the output under test, hostile lines included. Shown so
+# that none runs as a workflow command in the log of the CI running this test.
+error() {
+  printf '%s\n' "[ci_wp_verify_dist_test][ERROR] $*" | tr '\r' '\n' | sed -e 's/##\[/##?/g' -e '2,$s/^/  | /' >&2
+  failures=$((failures+1))
+}
 
 if [[ ! -f "$SCRIPT" ]]; then
   error "$SCRIPT is missing"
