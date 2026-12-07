@@ -61,6 +61,11 @@ scripts/ci_wp_build.sh --workdir . --slug my-plugin --zip false
   Links inside the plugin become regular files.
 - `--out-dir` may be inside the plugin; it is left out of the package. It may
   not be the plugin directory or contain it (exit 2).
+- The plugin is untrusted input. The output of composer, the asset build,
+  rsync and zip is printed on stderr while the step runs, each line behind
+  `composer: `, `assets: `, `rsync: ` or `zip: `, and no line of it, and no
+  version, slug or symlink name in a message, runs as a GitHub workflow
+  command (see [guards](modules/guards.md#untrusted-text)).
 
 Exit codes: 0 built; 1 a packaging step failed; 2 bad arguments; N a failing
 composer or asset command's own code.
@@ -489,6 +494,11 @@ scripts/ci_wp_phpunit.sh --workdir . --db-host 127.0.0.1 --db-port 3306
 - `--php-image` runs the tests in that image. The database must then be one a
   container can reach.
 - `--multisite 1` runs the suite as multisite.
+- The plugin is untrusted input. The output of the test command is printed on
+  stderr while it runs, each line behind `phpunit: `, and no line of it runs
+  as a GitHub workflow command. The same goes for git and cp (`git: `,
+  `cp: `) and for a tag name from upstream (see
+  [guards](modules/guards.md#untrusted-text)).
 
 Exit codes: 0 passed; 1 the database did not start or provisioning failed;
 2 bad arguments; N the test command's own code.
@@ -520,6 +530,13 @@ scripts/ci_wp_plugin_check.sh \
   default reports them and exits 0.
 - `--multisite` and `--activate-network` default to `true`.
 - `--cleanup false` keeps the containers for inspection.
+- The plugin is untrusted input: its code runs in the lint, PHPCS and PHPUnit
+  commands and inside WordPress. Their output and that of docker compose and
+  wp-cli is printed on stderr while they run, each line behind `php-lint: `,
+  `phpcs: `, `phpunit: `, `compose: ` or `wp: `, and the verdict of the report
+  behind `plugin-check: `. No line of it runs as a GitHub workflow command
+  (see [guards](modules/guards.md#untrusted-text)). The JSON reports are
+  written as wp printed them.
 
 Exit codes: 0 clean or report-only; 1 the database did not become ready;
 2 bad arguments; 4 errors found, or plugin-check unavailable, with

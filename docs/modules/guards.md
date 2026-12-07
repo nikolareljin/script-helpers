@@ -99,23 +99,48 @@ A guard script prints text it does not control: file names, header values, the o
 | Text | Use |
 |---|---|
 | a value inside a message of your own | `guards_clean` |
+| the same, in a message printed with `echo -e` (`log_info`, `log_warn`, `log_error`) | `guards_clean_e` |
 | a failure | `guards_fail`, as it is |
 | a usage error (`[guards] ...`, which quotes `.wp-guards.yml`) | nothing: it is printed through `guards_clean` |
+| a command the caller of the script typed, in such a message | `guards_typed_e` |
 | a tool's log, printed whole | `guards_log_untrusted` |
+| a tool's output, printed while it runs | `guards_run_untrusted` |
 
 ```bash
 unzip -q "$zip" -d "$tmp/unz" > "$tmp/unzip.log" 2>&1 \
   || { guards_log_untrusted unzip "$tmp/unzip.log"; exit 2; }
 echo "Checking $(guards_clean "$slug")"
+log_info "Building $(guards_clean_e "$version" 0)"
+guards_run_untrusted phpunit ./vendor/bin/phpunit
+guards_run_untrusted --keep-stdout wp wp plugin check "$slug" --format=json > report.json
 ```
+
+A tool that takes minutes (a test run, a dependency install) goes through `guards_run_untrusted`, which prints while the tool runs: a run that hangs shows where it stopped, and a cancelled job keeps what was printed. `guards_log_untrusted` is for a log that is only worth showing when the step failed.
 
 - guards_clean text [max]
   - Purpose: Print the text as it may go to a CI log: control and non-ASCII bytes become `?`, `::` becomes `:?` and `##[` becomes `##?`, cut to `max` characters (default 80; `0` is no limit).
   - Output (stdout): the cleaned text, no newline.
   - Dependencies: `tr`.
 
+- guards_clean_e text [max]
+  - Purpose: `guards_clean`, with every backslash doubled, for a value in a message printed with `echo -e` (`log_info`, `log_warn`, `log_error`). There `\n\x3a\x3aerror\x3a\x3ax`, which `guards_clean` leaves alone, prints a line that starts with `::error::`. `max` counts before the doubling.
+  - Output (stdout): the cleaned text, no newline.
+  - Dependencies: `sed`, `tr`.
+
+- guards_typed_e text
+  - Purpose: Print the text with every backslash doubled and nothing else changed, so `echo -e` (`log_info`, `log_warn`, `log_error`) prints it as it was typed: `printf "a\nb"` stays on one line. For a value the caller of the script wrote, such as a command. It does not make untrusted text safe: that is `guards_clean_e`.
+  - Output (stdout): the text, no newline added.
+  - Dependencies: `sed`.
+
 - guards_log_untrusted prefix file...
-  - Purpose: Print the files on stderr so that no line is a workflow command: CR becomes LF, every line starts with `prefix: `, `##[` becomes `##?`, and the last line ends with a newline. When `GITHUB_ACTIONS` is set the block sits between `::stop-commands::<token>` and `::<token>::`; the token is 32 random hex digits, new on every call, and the closing line is always a line of its own. A missing, unreadable or empty file is skipped; when all are, nothing is printed.
+  - Purpose: Print the files on stderr so that no line is a workflow command: a CR before the LF is dropped, any other CR starts a new line, every line starts with `prefix: `, `##[` becomes `##?`, and the last line ends with a newline. When `GITHUB_ACTIONS` is set the block sits between `::stop-commands::<token>` and `::<token>::`; the token is 32 random hex digits, new on every call, and the closing line is always a line of its own. A missing, unreadable or empty file is skipped; when all are, nothing is printed.
   - Args: `prefix` is letters, digits, space, `.`, `_` and `-`, starting with a letter or digit.
   - Returns: 0; 2 on a bad prefix. A log that cannot be read is not an error.
-  - Dependencies: `awk`, `tr`; `od` and `/dev/urandom` for the token.
+  - Dependencies: `od`, `tr` and `/dev/urandom` for the token.
+
+- guards_run_untrusted [--keep-stdout] prefix command [args...]
+  - Purpose: Run the command (a program or a shell function) and print its stdout and stderr on stderr, line by line while it runs, the way `guards_log_untrusted` prints a file. A command that prints nothing adds no line, not even the `::stop-commands::` pair. With `--keep-stdout` the command's stdout is left alone, for `> file` or `$(...)`, and only its stderr is printed that way.
+  - Args: `prefix` as for `guards_log_untrusted`.
+  - Returns: the command's exit code, whatever `errexit` and `pipefail` are in the caller; 2 on a bad prefix or no command.
+  - Notes: The command runs in a subshell (a `cd` or a variable it sets does not reach the caller), with `set -e` as the caller has it, and reads the caller's stdin. Its stdout and stderr are pipes, not a terminal, and `--keep-stdout` uses file descriptor 3. The call returns when the command does: a process the command left running in the background is not waited for, what it prints later is not shown, and its next write to that output fails (redirect a background server's output yourself). In Actions, workflow commands are off from the command's first line to its end, also for the caller's own output on stdout: print annotations before or after. A job killed in between leaves the block open. The lines pass through a bash loop: tens of thousands a second, so a tool that prints millions of lines is slowed down.
+  - Dependencies: `od`, `tr` and `/dev/urandom` for the token.
