@@ -78,7 +78,7 @@ SCRIPT_HELPERS_DIR="${SCRIPT_HELPERS_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
 # shellcheck source=/dev/null
 source "${SCRIPT_HELPERS_DIR}/helpers.sh"
-shlib_import logging help guards
+shlib_import logging help guards safe_rm
 
 usage() { show_help "${BASH_SOURCE[0]}"; }
 die2() { echo "ci_wp_verify_dist: $(guards_clean "$*" 0)" >&2; exit 2; }
@@ -138,7 +138,7 @@ if [[ -n "$slug" && ! "$slug" =~ ^[A-Za-z0-9._-]+$ ]]; then die2 "bad --slug: $s
 
 tmp="$(mktemp -d)"
 # Guarded: a subshell inherits this trap. See tests/run_bounded_test.sh.
-trap 'if [[ ${BASHPID-$$} == "$$" ]]; then rm -rf -- "$tmp"; fi' EXIT
+trap 'if [[ ${BASHPID-$$} == "$$" ]]; then safe_rm_rf "$tmp"; fi' EXIT
 
 # ------------------------------------------------------------------ payload
 root="$dir"

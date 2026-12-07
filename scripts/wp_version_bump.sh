@@ -51,7 +51,7 @@ SCRIPT_HELPERS_DIR="${SCRIPT_HELPERS_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
 # shellcheck source=/dev/null
 source "${SCRIPT_HELPERS_DIR}/helpers.sh"
-shlib_import logging help guards
+shlib_import logging help guards safe_rm
 
 usage() { show_help "${BASH_SOURCE[0]}"; }
 # The plugin is untrusted: its file names and version values are printed
@@ -107,7 +107,7 @@ cleanup() {
   [[ ${BASHPID-$$} == "$$" ]] || return 0
   local p
   for p in "${pending[@]+"${pending[@]}"}"; do rm -f -- "$p"; done
-  rm -rf -- "$tmp"
+  safe_rm_rf "$tmp"
 }
 trap 'if [[ ${BASHPID-$$} == "$$" ]]; then cleanup; fi' EXIT
 

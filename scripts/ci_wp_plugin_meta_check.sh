@@ -62,7 +62,7 @@ SCRIPT_HELPERS_DIR="${SCRIPT_HELPERS_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
 # shellcheck source=/dev/null
 source "${SCRIPT_HELPERS_DIR}/helpers.sh"
-shlib_import logging help guards
+shlib_import logging help guards safe_rm
 
 usage() { show_help "${BASH_SOURCE[0]}"; }
 die2() { echo "ci_wp_plugin_meta_check: $(guards_clean "$*" 0)" >&2; exit 2; }
@@ -146,7 +146,7 @@ for r in $RULES; do guards_level "$r" >/dev/null || exit 2; done
 
 tmp="$(mktemp -d)"
 # Guarded: a subshell inherits this trap. See tests/run_bounded_test.sh.
-trap 'if [[ ${BASHPID-$$} == "$$" ]]; then rm -rf -- "$tmp"; fi' EXIT
+trap 'if [[ ${BASHPID-$$} == "$$" ]]; then safe_rm_rf "$tmp"; fi' EXIT
 
 # -------------------------------------------------------------------- tree
 # list <file> <find tests...>: matching paths (./ first, NUL separated,

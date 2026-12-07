@@ -70,7 +70,7 @@ SCRIPT_HELPERS_DIR="${SCRIPT_HELPERS_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
 # shellcheck source=/dev/null
 source "${SCRIPT_HELPERS_DIR}/helpers.sh"
-shlib_import logging help guards
+shlib_import logging help guards safe_rm
 
 usage() { show_help "${BASH_SOURCE[0]}"; }
 die2() { echo "ci_wp_block_asset_deps: $(guards_clean "$*" 0)" >&2; exit 2; }
@@ -143,7 +143,7 @@ PHP_FILE="$SCRIPT_DIR/wp_block_asset_deps.php"
 
 tmp="$(mktemp -d)"
 # Guarded: a subshell inherits this trap. See tests/run_bounded_test.sh.
-trap 'if [[ ${BASHPID-$$} == "$$" ]]; then rm -rf -- "$tmp"; fi' EXIT
+trap 'if [[ ${BASHPID-$$} == "$$" ]]; then safe_rm_rf "$tmp"; fi' EXIT
 # wp-cli reads wp-cli.yml (and runs its require: PHP files) from the current
 # directory and its parents, and a global config from WP_CLI_CONFIG_PATH. wp
 # runs from an empty directory with an empty config, so the wp-cli.yml of the
