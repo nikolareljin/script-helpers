@@ -677,7 +677,7 @@ else
     expect 1 "^ERROR \\[block\\.asset-deps\\] block fixture/jsx: editorScript handle 'fixture-jsx-editor-script' depends on 'react-jsx-runtime'" "real 6.5: --wp with a wrapper command"
     real --plugin fixture-block --container-user 33:33 --rule-level block.asset-deps=warn
     expect 0 "^WARN \\[block\\.asset-deps\\] block fixture/jsx: editorScript handle 'fixture-jsx-editor-script' depends on 'react-jsx-runtime'" "real 6.5: --container-user, warn"
-    # The remedy from docs/stacks.md: a fallback handle registered on init.
+    # The remedy the stacks guide gives: a fallback handle registered on init.
     wp_real plugin activate fixture-fallback || error "real 6.5: could not activate fixture-fallback"
     real --plugin fixture-block
     expect 0 'block\.asset-deps +error +pass' "real 6.5: passes with a fallback react-jsx-runtime handle"
