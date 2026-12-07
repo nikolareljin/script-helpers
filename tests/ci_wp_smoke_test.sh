@@ -267,8 +267,8 @@ expect() {       # <rc> <grep -E pattern> <label>
 lacks() {        # <grep -E pattern> <label>
   if grep -E -- "$1" <<<"$out" >/dev/null; then error "$2: /$1/ in the output:"$'\n'"$out"; else note "ok: $2"; fi
 }
-file_has()   { if grep -E -- "$2" < "$1" >/dev/null 2>&1; then note "ok: $3"; else error "$3: /$2/ not in $1:"$'\n'"$(cat "$1" 2>&1)"; fi; }
-file_lacks() { if grep -E -- "$2" < "$1" >/dev/null 2>&1; then error "$3: /$2/ in $1:"$'\n'"$(cat "$1" 2>&1)"; else note "ok: $3"; fi; }
+file_has()   { if grep -E -- "$2" < "$1" >/dev/null 2>&1; then note "ok: $3"; else error "$3: /$2/ not in $1:"$'\n'"$(< "$1")"; fi; }
+file_lacks() { if grep -E -- "$2" < "$1" >/dev/null 2>&1; then error "$3: /$2/ in $1:"$'\n'"$(< "$1")"; else note "ok: $3"; fi; }
 # torn_down <label>: docker compose down -v ran for the project that was started.
 torn_down() {
   local p

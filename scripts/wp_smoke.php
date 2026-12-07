@@ -108,10 +108,13 @@ function wp_smoke_answer() {
 	if ( ! isset( $_GET['wp_smoke'] ) || ! is_string( $_GET['wp_smoke'] ) || ! current_user_can( 'manage_options' ) ) {
 		return;
 	}
-	$report = $_GET['wp_smoke'];
-	if ( 'pages' === $report ) {
-		$lines = wp_smoke_pages();
-	} elseif ( 'leftovers' === $report ) {
+	// The report name printed below is one of these two literals, never the
+	// request value.
+	if ( 'pages' === $_GET['wp_smoke'] ) {
+		$report = 'pages';
+		$lines  = wp_smoke_pages();
+	} elseif ( 'leftovers' === $_GET['wp_smoke'] ) {
+		$report   = 'leftovers';
 		$prefixes = isset( $_GET['prefixes'] ) && is_string( $_GET['prefixes'] ) ? explode( ',', wp_unslash( $_GET['prefixes'] ) ) : array();
 		$lines    = wp_smoke_leftovers( $prefixes );
 	} else {

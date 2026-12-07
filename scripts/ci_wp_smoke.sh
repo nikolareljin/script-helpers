@@ -286,13 +286,13 @@ BASE_URL=http://localhost
 COOKIES=/tmp/wp-smoke-cookies
 EXEC_WP=(exec -T -w / -e WP_CLI_CONFIG_PATH=/dev/null wpcli wp "--path=$WP_ROOT")
 
-# show_log <prefix> <file>...: the files on stdout. The plugin controls text
-# in them, so no line may start a GitHub workflow command: CR becomes LF,
-# every line gets a visible prefix, and in Actions the block sits between
+# show_log <prefix>: its standard input on stdout. The plugin controls that
+# text, so no line may start a GitHub workflow command: CR becomes LF, every
+# line gets a visible prefix, and in Actions the block sits between
 # ::stop-commands:: and its random token.
 show_log() {
-  local prefix="$1" token=""; shift
-  cat "$@" > "$tmp/log" 2>/dev/null || true
+  local prefix="$1" token=""
+  cat > "$tmp/log"
   [[ -s "$tmp/log" ]] || return 0
   if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
     token="$(random_hex)" || token="wpsmoke$$$RANDOM$RANDOM$RANDOM"
@@ -302,6 +302,15 @@ show_log() {
   # On a line of its own: a log without a final newline would otherwise hold
   # the token on its last line, and commands would stay off for the job.
   [[ -z "$token" ]] || printf '\n::%s::\n' "$token"
+}
+
+# show_wp <err|all>: the last wp run's stderr, or its stdout and stderr.
+show_wp() {
+  if [[ "$1" == all ]]; then
+    cat "$tmp/run.out" "$tmp/run.err" | show_log wp
+  else
+    show_log wp < "$tmp/run.err"
+  fi
 }
 
 # wp_cli <wp arguments>: wp in the wpcli container, from / with an empty
@@ -342,7 +351,7 @@ read_report() {
 # show_answer: the start of the last report answer, when it was no report.
 show_answer() {
   head -c 2000 "$tmp/run.out" > "$tmp/answer" 2>/dev/null || true
-  show_log answer "$tmp/answer"
+  show_log answer < "$tmp/answer"
 }
 
 # http_code <curl arguments>: the HTTP status of one request made inside the
@@ -466,7 +475,7 @@ check_log() {
   [[ $d -le 20 ]] || fail smoke.php-deprecated "debug.log$where: $((d - 20)) more deprecation lines"
   if [[ "$shown" == true ]]; then
     tail -n "+$((LOG_FROM + 1))" "$tmp/debug.log" | tail -n 200 > "$tmp/debug.part"
-    show_log debug.log "$tmp/debug.part"
+    show_log debug.log < "$tmp/debug.part"
   fi
   log_mark
 }
@@ -476,7 +485,7 @@ echo "Smoke test of plugin $slug ($root)"
 echo "Images: $wp_image, $db_image, $cli_image; compose project $project"
 stack_started=true
 if ! dc up -d > "$tmp/up.log" 2>&1; then
-  show_log compose "$tmp/up.log"
+  show_log compose < "$tmp/up.log"
   die3 "docker compose up failed"
 fi
 
@@ -486,12 +495,12 @@ deadline=$((SECONDS + wait_seconds))
 until wp_cli core install --url="$BASE_URL" --title=Smoke --admin_user=admin \
         "--admin_password=$admin_pw" --admin_email=admin@example.com --skip-email; do
   if [[ $SECONDS -ge $deadline ]]; then
-    show_log wp "$tmp/run.out" "$tmp/run.err"
+    show_wp all
     die3 "WordPress did not install within ${wait_seconds}s"
   fi
   sleep 2
 done
-wp_cli rewrite structure '/%postname%/' || { show_log wp "$tmp/run.out" "$tmp/run.err"; die3 "pretty permalinks could not be set"; }
+wp_cli rewrite structure '/%postname%/' || { show_wp all; die3 "pretty permalinks could not be set"; }
 until [[ "$(http_code "$BASE_URL/")" == 200 ]]; do
   [[ $SECONDS -lt $deadline ]] || die3 "the front page did not answer 200 within ${wait_seconds}s"
   sleep 2
@@ -520,11 +529,11 @@ log_baseline
 # ---------------------------------------------------------------- activate
 echo "Activating $slug"
 if wp_cli plugin activate "$slug"; then
-  show_log wp "$tmp/run.err"
+  show_wp err
   wp_cli plugin is-active "$slug" \
     || fail smoke.activate "wp plugin activate $slug reported success, and the plugin is not active"
 else
-  show_log wp "$tmp/run.out" "$tmp/run.err"
+  show_wp all
   fail smoke.activate "wp plugin activate $slug failed"
 fi
 guards_pass smoke.activate
@@ -576,7 +585,7 @@ if [[ -n "$assert_abs" ]] && ! is_off smoke.assert; then
     WP_SMOKE_COOKIES="$COOKIES" WP_SMOKE_SLUG="$slug" WP_SMOKE_PROJECT="$project" \
     WP_SMOKE_COMPOSE_FILE="$compose_file" \
     "${assert_cmd[@]}" < /dev/null > "$tmp/assert.log" 2>&1 || rc=$?
-  show_log assert "$tmp/assert.log"
+  show_log assert < "$tmp/assert.log"
   [[ $rc -eq 0 ]] || fail smoke.assert "$assert exited $rc"
   guards_pass smoke.assert
 fi
@@ -586,7 +595,7 @@ echo "Deactivating $slug"
 deactivated=true
 if ! wp_cli plugin deactivate "$slug"; then
   deactivated=false
-  show_log wp "$tmp/run.out" "$tmp/run.err"
+  show_wp all
   fail smoke.uninstall "wp plugin deactivate $slug failed"
 fi
 if ! is_off smoke.uninstall; then
@@ -594,9 +603,9 @@ if ! is_off smoke.uninstall; then
   # multisite part needs the files.
   if [[ "$deactivated" == true ]]; then
     if wp_cli plugin uninstall "$slug" --skip-delete; then
-      show_log wp "$tmp/run.err"
+      show_wp err
     else
-      show_log wp "$tmp/run.out" "$tmp/run.err"
+      show_wp all
       fail smoke.uninstall "wp plugin uninstall $slug failed"
     fi
   fi
@@ -623,7 +632,7 @@ guards_pass smoke.php-notices
 if ! is_off smoke.multisite; then
   echo "Converting to multisite"
   if ! wp_cli core multisite-convert; then
-    show_log wp "$tmp/run.out" "$tmp/run.err"
+    show_wp all
     die3 "wp core multisite-convert failed"
   fi
   # wp wrote wp-config.php, and PHP in the wordpress container serves its
@@ -641,11 +650,11 @@ if ! is_off smoke.multisite; then
 
   echo "Activating $slug on the network"
   if wp_cli plugin activate "$slug" --network; then
-    show_log wp "$tmp/run.err"
+    show_wp err
     wp_cli plugin is-active "$slug" --network \
       || fail smoke.multisite "wp plugin activate $slug --network reported success, and the plugin is not network active"
   else
-    show_log wp "$tmp/run.out" "$tmp/run.err"
+    show_wp all
     fail smoke.multisite "wp plugin activate $slug --network failed"
   fi
   PAGES=()
