@@ -36,10 +36,16 @@ The last two are not a Docker image: they are the Node.js major the [deps module
 
 The image `make test-bash32` and `scripts/local_test_bash32.sh` run the suite in; see [bash compatibility](../bash-compatibility.md).
 
+### WordPress stack
+- `CI_DEFAULT_WP_IMAGE` (default: `wordpress:7.1.3-php8.4-apache`)
+- `CI_DEFAULT_WP_DB_IMAGE` (default: `mariadb:10.11`)
+
+The WordPress and database images of the stack `scripts/ci_wp_smoke.sh` starts, with `CI_DEFAULT_WP_CLI_IMAGE`. `--wp-image` and `--db-image` take others.
+
 ### WP-CLI
 - `CI_DEFAULT_WP_CLI_IMAGE` (default: `wordpress:cli-2.12-php8.3`)
 
-The image `scripts/ci_wp_make_pot.sh` runs `wp i18n make-pot` in when `wp` is not on `PATH`.
+The image `scripts/ci_wp_make_pot.sh` runs `wp i18n make-pot` in when `wp` is not on `PATH`, and the `wpcli` service of `scripts/ci_wp_smoke.sh`.
 
 ### WordPress and MariaDB (tests)
 - `CI_DEFAULT_WP_TEST_FLOOR_IMAGE` (default: `wordpress:6.5.5-php8.3-apache`)

@@ -16,7 +16,7 @@ Two kinds of runner:
 
 | Stack | Scripts | Guide |
 |---|---|---|
-| WordPress | `ci_wp_build.sh`, `ci_wp_verify_dist.sh`, `wp_version_bump.sh`, `ci_wp_release_gate.sh`, `ci_wp_make_pot.sh`, `ci_wp_plugin_meta_check.sh`, `ci_wp_block_asset_deps.sh`, `ci_wp_phpunit.sh`, `ci_wp_plugin_check.sh` | [below](#wordpress) |
+| WordPress | `ci_wp_build.sh`, `ci_wp_verify_dist.sh`, `wp_version_bump.sh`, `ci_wp_release_gate.sh`, `ci_wp_make_pot.sh`, `ci_wp_plugin_meta_check.sh`, `ci_wp_block_asset_deps.sh`, `ci_wp_smoke.sh`, `ci_wp_phpunit.sh`, `ci_wp_plugin_check.sh` | [below](#wordpress) |
 | Laravel and PHP | `ci_laravel.sh`, `local_test_php.sh` | [Usage](usage.md#reusable-workflow-helper-scripts) |
 | Pimcore | `ci_pimcore_bundle_check.sh` | [below](#pimcore) |
 | Django | `ci_django.sh` | [Usage](usage.md#reusable-workflow-helper-scripts) |
@@ -379,6 +379,91 @@ is dropped and the block is missing in the editor. Two remedies:
 
 2. Raise `Requires at least:` to 6.6 in the plugin header and `readme.txt`,
    and drop the older versions from the test matrix.
+
+### Smoke-test the plugin: `ci_wp_smoke.sh`
+
+Starts a throwaway WordPress, activates the plugin and checks what every
+plugin has to get right: it activates, its pages load without a PHP error,
+its REST namespace answers, uninstall cleans up, and the same holds on
+multisite. The plugin's own assertions run against the same stack.
+
+```bash
+scripts/ci_wp_smoke.sh --dir . --rest-namespace my-plugin/v1 --option-prefix my_plugin_
+scripts/ci_wp_smoke.sh --dir . --wp-image wordpress:6.5.5-php8.3-apache --assert test/bin/assert.sh
+scripts/ci_wp_smoke.sh --dir . --rule-level smoke.multisite=off
+```
+
+| Rule | Default | Fails on |
+|---|---|---|
+| `smoke.activate` | error | `wp plugin activate` fails, or the plugin is not active after it. |
+| `smoke.pages` | error | the front page, `wp-admin/` or an admin page the plugin registers (`add_menu_page()`, `add_submenu_page()` and the wrappers) answers anything but HTTP 200. |
+| `smoke.php-notices` | error | `debug.log` has a PHP fatal error, warning or notice, or a database error, between activation and uninstall. The message holds the log line. |
+| `smoke.php-deprecated` | warn | the same for `PHP Deprecated:` lines. |
+| `smoke.rest` | error | a `--rest-namespace` does not answer 200 at `/wp-json/<namespace>`. Not run without the option. |
+| `smoke.assert` | error | the `--assert` script exits non-zero. Not run without the option. |
+| `smoke.uninstall` | error | `wp plugin deactivate` or `wp plugin uninstall` fails, or an option or transient whose name starts with an `--option-prefix` is left. |
+| `smoke.multisite` | error | after `wp core multisite-convert`: network activation fails, the front page, `wp-admin/`, `wp-admin/network/` or an admin page of the plugin is not 200, or `debug.log` has a PHP error. |
+
+A failure names what was seen, and that part of `debug.log` follows:
+
+```text
+ERROR [smoke.php-notices] debug.log: PHP Notice:  Undefined index: tab in /var/www/html/wp-content/plugins/my-plugin/admin.php on line 41
+debug.log: [07-Dec-2026 10:00:03 UTC] PHP Notice:  Undefined index: tab in /var/www/html/wp-content/plugins/my-plugin/admin.php on line 41
+```
+
+- Every rule runs, also after another failed, and the summary lists them all.
+  A rule that is `off` is skipped: `smoke.multisite=off` leaves the multisite
+  part out, `smoke.uninstall=off` only deactivates. Levels come from
+  `lib/guards.sh`, as for `ci_wp_verify_dist.sh`.
+- The stack is three services (`db`, `wordpress`, `wpcli`) in a compose
+  project with a unique name, from the images pinned in `lib/ci_defaults.sh`:
+  `CI_DEFAULT_WP_IMAGE`, `CI_DEFAULT_WP_DB_IMAGE` and
+  `CI_DEFAULT_WP_CLI_IMAGE`. `--wp-image` takes another WordPress version: run
+  the script once for the lowest version the plugin supports and once for the
+  latest. The image is an apache variant of the official `wordpress` image.
+- Order: install, pretty permalinks (`/%postname%/`), activate, load the
+  pages, REST, `--assert`, deactivate and uninstall, then the multisite part.
+  `wp plugin uninstall` runs with `--skip-delete`: the uninstall code runs and
+  the files stay.
+- Whose line is it: the front page and `wp-admin/` are loaded once before
+  activation, and again after the multisite conversion. A `debug.log` line
+  seen then, time stamp aside, is core's and is not reported, for example a
+  deprecation of an old WordPress on a new PHP. Core's "Something may be
+  wrong with WordPress.org" warning is left out too: it says api.wordpress.org
+  did not answer. `DISABLE_WP_CRON` is set, so no scheduled task of core
+  writes to the log behind a page load.
+- The admin pages are read in an admin request, from a file the script copies
+  into `wp-content/mu-plugins` (`scripts/wp_smoke.php`): a plugin that loads
+  its admin code only when `is_admin()` is true is covered. A page registered
+  only for the network admin is not loaded.
+- The `--assert` script runs on the host while the plugin is active on the
+  single site, with these variables:
+
+    | Variable | Value |
+    |---|---|
+    | `WP_SMOKE_WP` | wp in the stack: `"$WP_SMOKE_WP" option get blogname` |
+    | `WP_SMOKE_CURL` | curl in the `wordpress` container |
+    | `WP_SMOKE_URL` | the site URL for `WP_SMOKE_CURL`: `http://localhost` |
+    | `WP_SMOKE_COOKIES` | a cookie file in that container, logged in as the administrator: `"$WP_SMOKE_CURL" -b "$WP_SMOKE_COOKIES" "$WP_SMOKE_URL/wp-admin/"` |
+    | `WP_SMOKE_SLUG`, `WP_SMOKE_PROJECT`, `WP_SMOKE_COMPOSE_FILE` | the slug, and the compose project and file of the stack |
+
+- The plugin is untrusted input, and its PHP runs in the containers. No port
+  is published: pages are loaded with curl inside the `wordpress` container.
+  The only host mount is the plugin directory, read-only. Containers and
+  volumes are removed on exit, also after a failure or a cancelled job. The
+  containers keep their outbound network. wp runs from `/` with an empty
+  `WP_CLI_CONFIG_PATH`, so no `wp-cli.yml` of the plugin is read. Text from
+  the plugin (wp output, `debug.log`, the output of `--assert`) is printed
+  with a prefix and, in GitHub Actions, between `::stop-commands::` and a
+  random token; a value in a message is ASCII without control characters,
+  `::` or `##[`. An image, slug, namespace or prefix that could be read as an
+  option or as YAML is refused (exit 2). The `--assert` script itself runs on
+  the host, as any other script of the checkout would.
+
+Exit codes: 0 no error-level rule failed; 1 an error-level rule failed; 2 bad
+arguments; 3 the stack could not run (no docker or docker compose, the stack
+did not start, WordPress did not install, or WordPress without the plugin did
+not answer), at any level.
 
 ### Run the tests: `ci_wp_phpunit.sh`
 

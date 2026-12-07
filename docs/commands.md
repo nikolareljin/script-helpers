@@ -1945,6 +1945,54 @@ Example:
   scripts/ci_wp_release_gate.sh --ref "$GITHUB_HEAD_REF" --version-constant MY_PLUGIN_VERSION
 ```
 
+### `scripts/ci_wp_smoke.sh`
+
+Smoke-test a WordPress plugin in a throwaway compose stack: activation, pages without PHP errors, REST, uninstall and multisite.
+
+```text
+Usage: scripts/ci_wp_smoke.sh [--dir <path>] [--slug <slug>] [--wp-image <image>] [options]
+  --dir <path>              Plugin directory (default: the current directory).
+                            Mounted read-only as wp-content/plugins/<slug>.
+  --slug <slug>             Plugin slug (default: the directory name).
+  --wp-image <image>        WordPress image, an apache variant of the official
+                            image (default: CI_DEFAULT_WP_IMAGE from
+                            lib/ci_defaults.sh).
+  --db-image <image>        MariaDB or MySQL image (default: CI_DEFAULT_WP_DB_IMAGE).
+  --cli-image <image>       wp-cli image (default: CI_DEFAULT_WP_CLI_IMAGE).
+  --rest-namespace <ns>     REST namespace that must answer 200, e.g.
+                            my-plugin/v1. Repeatable.
+  --option-prefix <prefix>  After uninstall no option or transient may start
+                            with this prefix. Repeatable.
+  --assert <file>           The plugin's own assertion script, run on the host
+                            against the same stack while the plugin is active.
+  --wait-seconds <N>        Longest wait for the stack to install WordPress
+                            (default: 180).
+  --level <error|warn|off>  Level for every rule not set by id.
+  --rule-level <id=level>   Level for one rule; off skips it. Repeatable.
+  --config <file>           Rule levels file (default: .wp-guards.yml in the current
+                            directory).
+  -h, --help                Show this help message.
+```
+
+Exit codes:
+
+```text
+0  No error-level rule failed (also -h/--help).
+1  An error-level rule failed.
+2  Bad input: unknown option, an option without its value, a bad level,
+slug, image, namespace, prefix or number, a missing --dir or --assert
+file, or a --dir docker cannot mount.
+3  The stack could not run: docker or docker compose is missing, the stack
+did not start, WordPress did not install, or WordPress without the
+plugin did not answer. No level lowers this.
+```
+
+Example:
+
+```text
+  scripts/ci_wp_smoke.sh --dir . --rest-namespace my-plugin/v1 --option-prefix my_plugin_
+```
+
 ### `scripts/ci_wp_verify_dist.sh`
 
 Verify a built WordPress plugin payload (directory or zip) before it ships.
