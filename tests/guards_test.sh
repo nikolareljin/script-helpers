@@ -120,6 +120,59 @@ out="$(guards_fail dist.size "big")"
 expect_eq "off rule prints nothing" "" "$out"
 guards_fail no.such x >/dev/null 2>&1; expect_eq "unknown rule rejected" "2" "$?"
 
+# --- untrusted text ---------------------------------------------------------
+# commands <text>: what a runner would run from the text (see the awk file).
+commands() { tr '\r' '\n' <<<"$1" | awk -f tests/fixtures/workflow_commands.awk; }
+nl=$'\n'; cr=$'\r'
+setup
+out="$(guards_fail dist.dotfiles "m${nl}::error::pwned ##[error]y" "f${cr}::add-mask::x${nl}g" "7${nl}::z")"
+expect_eq "plain: one line, control characters as ?, ##[ broken" \
+  "ERROR [dist.dotfiles] f?::add-mask::x?g:7?::z: m?::error::pwned ##?error]y" "$out"
+expect_eq "plain: no workflow command" "BLOCKS: 0" "$(commands "$out")"
+out="$(guards_fail dist.dotfiles "caf$(printf '\303\251') 100% [ok] ## a::b" "src/a b.php" 7)"
+expect_eq "plain: other text is unchanged" "ERROR [dist.dotfiles] src/a b.php:7: caf$(printf '\303\251') 100% [ok] ## a::b" "$out"
+
+expect_eq "guards_clean: control, non-ASCII, :: and ##[" "a:?b ##?error]x???" "$(guards_clean "a::b ##[error]x${nl}$(printf '\303\251')")"
+expect_eq "guards_clean: ::: and ##[##[" ":?: ##?##?" "$(guards_clean ":::  ##[##[" | tr -s ' ')"
+expect_eq "guards_clean: default 80 characters" "80" "$(guards_clean "$(printf 'x%.0s' 1 2 3 4 5 6 7 8 9 0)$(printf 'yyyyyyyyyy%.0s' 1 2 3 4 5 6 7 8 9 0)" | wc -c | tr -d ' ')"
+expect_eq "guards_clean: max" "abc" "$(guards_clean abcdef 3)"
+expect_eq "guards_clean: 0 is no limit" "110" "$(guards_clean "$(printf 'x%.0s' 1 2 3 4 5 6 7 8 9 0)$(printf 'yyyyyyyyyy%.0s' 1 2 3 4 5 6 7 8 9 0)" 0 | wc -c | tr -d ' ')"
+expect_eq "guards_clean: a bad max is the default" "80" "$(guards_clean "$(printf 'yyyyyyyyyy%.0s' 1 2 3 4 5 6 7 8 9 0)" x | wc -c | tr -d ' ')"
+expect_eq "guards_clean: empty" "" "$(guards_clean "")"
+# A cut must not put back what was broken: ':?' is cut, never ':' + ':'.
+expect_eq "guards_clean: cut after the replacement" "a:" "$(guards_clean "a::b" 2)"
+
+# Every shape of command, a CR-split line, no final newline.
+printf '::error::pwned\n##[error]x\n  ::add-mask::indented\nok\r::warning::after a CR\n::notice::no final newline' > "$tmp/hostile.log"
+out="$(guards_log_untrusted tool "$tmp/hostile.log" 2>&1; echo "next line")"
+expect_eq "log, no GITHUB_ACTIONS: prefix on every line, ##[ broken, final newline added" \
+  "tool: ::error::pwned${nl}tool: ##?error]x${nl}tool:   ::add-mask::indented${nl}tool: ok${nl}tool: ::warning::after a CR${nl}tool: ::notice::no final newline${nl}next line" "$out"
+expect_eq "log, no GITHUB_ACTIONS: no workflow command" "BLOCKS: 0" "$(commands "$out")"
+expect_eq "log: nothing on stdout" "" "$(guards_log_untrusted tool "$tmp/hostile.log" 2>/dev/null)"
+out="$(GITHUB_ACTIONS=true guards_log_untrusted tool "$tmp/hostile.log" 2>&1; echo "::notice::ours")"
+expect_eq "log, CI: one closed block, and the next command runs" "COMMAND: ::notice::ours${nl}BLOCKS: 1" "$(commands "$out")"
+tok="$(sed -n 's/^::stop-commands:://p' <<<"$out")"
+[[ "$tok" =~ ^[0-9a-f]{32}$ ]] && ok "log, CI: a 32 hex digit token" || error "log, CI: token [$tok]"
+if grep -Fx "::$tok::" <<<"$out" >/dev/null; then ok "log, CI: the resume token is a line of its own"; else error "log, CI: no resume line in: $out"; fi
+tok2="$(GITHUB_ACTIONS=true guards_log_untrusted tool "$tmp/hostile.log" 2>&1 | sed -n 's/^::stop-commands:://p')"
+[[ -n "$tok2" && "$tok" != "$tok2" ]] && ok "log, CI: a new token per call" || error "log, CI: token reused: $tok"
+# A log that names the resume line it expects cannot guess the token.
+printf '::%s::\n::error::pwned\n' "$tok" > "$tmp/guess.log"
+out="$(GITHUB_ACTIONS=true guards_log_untrusted tool "$tmp/guess.log" 2>&1)"
+expect_eq "log, CI: an old token in the log ends nothing" "BLOCKS: 1" "$(commands "$out")"
+: > "$tmp/empty.log"
+out="$(GITHUB_ACTIONS=true guards_log_untrusted tool "$tmp/empty.log" "$tmp/no-such.log" 2>&1)"; rc=$?
+expect_eq "log: empty and missing files print nothing" "0:" "$rc:$out"
+out="$(GITHUB_ACTIONS=true guards_log_untrusted tool "$tmp/empty.log" "$tmp/hostile.log" "$tmp/guess.log" 2>&1)"
+expect_eq "log: several files in one block" "BLOCKS: 1" "$(commands "$out")"
+for bad in "" "::x" "a/b" "a&b" "-n" "a${nl}b"; do
+  out="$(guards_log_untrusted "$bad" "$tmp/hostile.log" 2>&1)"; rc=$?
+  if [[ $rc -eq 2 && "$out" != *pwned* ]]; then ok "log: bad prefix [$(guards_clean "$bad")] refused"; else error "log: bad prefix [$bad]: rc $rc: $out"; fi
+done
+# set -e and pipefail in the caller: an unreadable log is no reason to exit.
+out="$(set -euo pipefail; guards_log_untrusted tool "$tmp/no-such.log" 2>&1; GITHUB_ACTIONS=true guards_log_untrusted tool "$tmp/hostile.log" >/dev/null 2>&1; echo survived)"
+expect_eq "log: returns 0 under set -e" "survived" "$out"
+
 # --- summary and exit status ------------------------------------------------
 setup
 guards_rule_register meta.license-file error

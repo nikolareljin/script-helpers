@@ -1,6 +1,6 @@
 # guards
 
-Shared base for guard scripts: every rule has a stable id and a level (`error`, `warn` or `off`), failures are reported as GitHub annotations in Actions and as plain text elsewhere, and the run ends with a summary table. The exit status is non-zero only when an `error`-level rule failed, so `warn` never blocks. Needs no other module; runs on bash 3.2.
+Shared base for guard scripts: every rule has a stable id and a level (`error`, `warn` or `off`), failures are reported as GitHub annotations in Actions and as plain text elsewhere, and the run ends with a summary table. The exit status is non-zero only when an `error`-level rule failed, so `warn` never blocks. It also prints text from untrusted input (a file name, a tool's log) so that none of it runs as a GitHub workflow command. Needs no other module; runs on bash 3.2.
 
 Level resolution
 ----------------
@@ -81,7 +81,7 @@ Functions
 
 - guards_fail id message [file] [line]
   - Purpose: Record and report a failure at the rule's level. An `off` rule prints nothing and is not counted.
-  - Output (stdout): with `GITHUB_ACTIONS=true`, `::error file=F,line=L,title=id::message` or `::warning ...`, with `%`, CR, LF (and `:` `,` in properties) escaped; otherwise `ERROR [id] F:L: message` or `WARN [id] ...`.
+  - Output (stdout): with `GITHUB_ACTIONS=true`, `::error file=F,line=L,title=id::message` or `::warning ...`, with `%`, CR, LF (and `:` `,` in properties) escaped; otherwise `ERROR [id] F:L: message` or `WARN [id] ...` on one line, with control characters as `?` and `##[` as `##?`. Either way the message, file and line may hold untrusted text.
   - Returns: 0; 2 on an unknown rule or an invalid level setting.
 
 - guards_summary
@@ -90,3 +90,31 @@ Functions
 
 - guards_reset
   - Purpose: Forget every rule, result and level setting (for tests and scripts that run several passes).
+
+Untrusted text
+--------------
+
+A guard script prints text it does not control: file names, header values, the output of a tool that read the checked files. The Actions runner runs a log line as a workflow command when it starts with `::name` (after leading blanks) or holds `##[name]` anywhere, and it ends a line at a CR as well as an LF. So `::add-mask::` or `::error::` in a zip member name would run.
+
+| Text | Use |
+|---|---|
+| a value inside a message of your own | `guards_clean` |
+| a failure | `guards_fail`, as it is |
+| a tool's log, printed whole | `guards_log_untrusted` |
+
+```bash
+unzip -q "$zip" -d "$tmp/unz" > "$tmp/unzip.log" 2>&1 \
+  || { guards_log_untrusted unzip "$tmp/unzip.log"; exit 2; }
+echo "Checking $(guards_clean "$slug")"
+```
+
+- guards_clean text [max]
+  - Purpose: Print the text as it may go to a CI log: control and non-ASCII bytes become `?`, `::` becomes `:?` and `##[` becomes `##?`, cut to `max` characters (default 80; `0` is no limit).
+  - Output (stdout): the cleaned text, no newline.
+  - Dependencies: `tr`.
+
+- guards_log_untrusted prefix file...
+  - Purpose: Print the files on stderr so that no line is a workflow command: CR becomes LF, every line starts with `prefix: `, `##[` becomes `##?`, and the last line ends with a newline. When `GITHUB_ACTIONS` is set the block sits between `::stop-commands::<token>` and `::<token>::`; the token is 32 random hex digits, new on every call, and the closing line is always a line of its own. A missing, unreadable or empty file is skipped; when all are, nothing is printed.
+  - Args: `prefix` is letters, digits, space, `.`, `_` and `-`, starting with a letter or digit.
+  - Returns: 0; 2 on a bad prefix. A log that cannot be read is not an error.
+  - Dependencies: `awk`, `tr`, `cat`; `od` and `/dev/urandom` for the token.

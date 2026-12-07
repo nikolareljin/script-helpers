@@ -560,7 +560,7 @@ expect 0 '^meta\.pot +error +pass$' "a skipped directory's names are not read"
 mk
 printf '<?php\n/*\n * Plugin Name: My Plugin\n * Version: 1.2.3\n * License: x\r::error::pwned\n * Text Domain: ::add-mask::y\n * Requires at least: %%0A::warning::z\n * Requires PHP: 7.4\n */\n' > "$d/$MAIN"
 run
-expect 1 "ERROR \\[meta.license\\] $MAIN: License: 'x\\?::error::pwned'" "a CR in a value is printed as ?"
+expect 1 "ERROR \\[meta.license\\] $MAIN: License: 'x\\?:\\?error:\\?pwned'" "a CR in a value is printed as ?, :: as :?"
 refute '^[[:space:]]*::' "plain output: no line starts a workflow command"
 out="$(GITHUB_ACTIONS=true "$SCRIPT" --dir "$d" 2>&1)"; rc=$?
 expect 1 '^::error file=my-plugin.php,title=meta.license::License: ' "Actions: failures are annotations"
@@ -570,7 +570,7 @@ else
   note "ok: Actions: every workflow command is one of this script's annotations"
 fi
 refute $'\r' "Actions: no CR reaches the output"
-expect 1 "title=meta.requires::Requires at least: '%250A::warning::z' is not a version number" "Actions: a %0A in a value is escaped"
+expect 1 "title=meta.requires::Requires at least: '%250A:\\?warning:\\?z' is not a version number" "Actions: a %0A in a value is escaped"
 
 # Values are text: nothing in them is evaluated.
 mk

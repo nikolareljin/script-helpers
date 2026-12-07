@@ -3446,6 +3446,7 @@ Usage: scripts/wp_version_bump.sh (--bump <major|minor|patch|X.Y.Z> | --show) [o
   --show                    Print every version source found, one per line:
                             kind<TAB>file<TAB>line<TAB>value. line is "-" when a
                             required source was not found. Writes nothing.
+                            "##[" in a file name or value is printed as "##?".
   --workdir <dir>           Plugin directory (default: .).
   --main-file <file>        Main plugin file, relative to --workdir (default:
                             <dir name>.php, else the only root *.php with a

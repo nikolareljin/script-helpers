@@ -319,6 +319,72 @@ printf '%s\n' '=== My Plugin ===' 'Stable tag: 1.3.0-beta.1' '== Changelog ==' '
 run "$GATE" --workdir "$p" --ref release/1.3.0-beta.1 --version-constant MY_PLUGIN_VERSION
 expect 0 "release.version +error +pass" "round trip: gate passes after a bump"
 
+# ---------------------------------------------------------------------------
+# gate: plugin text in the log runs no GitHub workflow command.
+# ---------------------------------------------------------------------------
+# commands: what a runner would run from $out, except the release.*
+# annotations (see tests/fixtures/workflow_commands.awk). "BLOCKS: <n>" alone
+# means none.
+commands() {
+  tr '\r' '\n' <<<"$out" | awk -v ours='^::(error|warning) (file=[^:]*,)?(line=[0-9]+,)?title=release[.][a-z-]+::' \
+    -f "$ROOT_DIR/tests/fixtures/workflow_commands.awk"
+}
+expect_commands() {   # <expected> <label>
+  local got; got="$(commands)"
+  if [[ "$got" == "$1" ]]; then note "ok: $2"; else error "$2: want [$1], got [$got] from:"$'\n'"$out"; fi
+}
+
+# The real wp_version_bump.sh quotes file names: two main file candidates.
+q="$tmp/hostile/plug"; mkdir -p "$q"
+printf '<?php\n/* Plugin Name: A\n * Version: 1.2.3\n */\n' > "$q/a.php"
+cp "$q/a.php" "$q/##[error]x.php"
+run "$GATE" --workdir "$q" --version 1.2.3
+expect 1 '^sources: wp_version_bump: more than one root .*[( ]##\?error\]x.php[ )]' "gate: a file name in wp_version_bump.sh's error: prefix, ##[ broken"
+expect_commands "BLOCKS: 0" "gate: a hostile file name, no GITHUB_ACTIONS: no line is a command"
+out="$(GITHUB_ACTIONS=true "$GATE" --workdir "$q" --version 1.2.3 2>&1)"; rc=$?
+expect 1 '^::error title=release.version::could not read the version sources' "gate: a hostile file name, CI: fails closed"
+expect_commands "BLOCKS: 1" "gate: a hostile file name, CI: one closed stop-commands block, no command outside it"
+
+# wp_version_bump.sh run on its own prints the same names and values.
+run "$BUMP" --workdir "$q" --show
+expect 1 'more than one root .*[( ]##\?error\]x.php[ )]' "bump: a file name in an error: ##[ is broken"
+expect_commands "BLOCKS: 0" "bump: a hostile file name: no line is a command"
+
+# A version value.
+q="$(make_plugin "$tmp/hostile-value")"
+sed 's/^\( \* Version:\).*/\1 1.2.3##[error]v/' "$q/my-plugin.php" > "$q/main.new" && mv "$q/main.new" "$q/my-plugin.php"
+run "$GATE" --workdir "$q" --version 1.2.3
+expect 1 "ERROR \[release.version\] my-plugin.php:4: Version: is '1.2.3##\?error\]v', release is '1.2.3'" "gate: a version value: ##[ is broken"
+expect_commands "BLOCKS: 0" "gate: a hostile version value: no line is a command"
+run "$BUMP" --workdir "$q" --show
+expect 0 "^header.my-plugin.php.4.1.2.3##\?error\]v\$" "bump --show: ##[ in a value is broken"
+expect_commands "BLOCKS: 0" "bump --show: no line is a command"
+run "$BUMP" --workdir "$q" --bump patch
+expect 1 "my-plugin.php: Version: 1.2.3##\?error\]v is not X.Y.Z" "bump: a version value in an error: ##[ is broken"
+expect_commands "BLOCKS: 0" "bump: a hostile version value: no line is a command"
+run "$BUMP" --workdir "$q" --bump 1.2.4 --dry-run
+expect 0 "my-plugin.php:4: Version: 1.2.3##\?error\]v -> 1.2.4" "bump: a version value in the change list: ##[ is broken"
+expect_commands "BLOCKS: 0" "bump: the change list: no line is a command"
+
+# A wp_version_bump.sh stand-in next to a copy of the gate: every shape of
+# command, a CR-split line and no final newline.
+mkdir -p "$tmp/gate"
+cp "$GATE" "$tmp/gate/ci_wp_release_gate.sh"
+cat > "$tmp/gate/wp_version_bump.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '::error::pwned\n##[error]x\n  ::add-mask::indented\nok\r::warning::after a CR\n::notice::no final newline' >&2
+exit 1
+EOF
+chmod +x "$tmp/gate/ci_wp_release_gate.sh" "$tmp/gate/wp_version_bump.sh"
+out="$(SCRIPT_HELPERS_DIR="$ROOT_DIR" GITHUB_ACTIONS=true "$tmp/gate/ci_wp_release_gate.sh" --workdir "$p" --version 1.2.3 2>&1)"; rc=$?
+expect 1 '^sources: ::error::pwned$' "gate: sources.err, CI: every line has the prefix"
+expect_commands "BLOCKS: 1" "gate: sources.err, CI: one closed stop-commands block, no command outside it"
+expect 1 '^::error title=release.version::could not read the version sources' "gate: sources.err, CI: the next message starts its own line"
+out="$(SCRIPT_HELPERS_DIR="$ROOT_DIR" "$tmp/gate/ci_wp_release_gate.sh" --workdir "$p" --version 1.2.3 2>&1)"; rc=$?
+expect_commands "BLOCKS: 0" "gate: sources.err, no GITHUB_ACTIONS: no line is a command"
+expect 1 '^sources:   ::add-mask::indented$' "gate: sources.err: a prefix, not leading spaces"
+expect 1 '^ERROR \[release.version\] could not read the version sources' "gate: sources.err: the next message starts its own line"
+
 if [[ $failures -gt 0 ]]; then
   echo "[wp_version_bump_test] $failures failure(s)" >&2
   exit 1
