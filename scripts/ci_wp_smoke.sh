@@ -219,10 +219,9 @@ cleanup() {
 }
 # Guarded: a subshell inherits this trap. See tests/run_bounded_test.sh.
 trap 'if [[ ${BASHPID-$$} == "$$" ]]; then cleanup; fi' EXIT
-# A cancelled job ends through the EXIT trap, so the stack is removed.
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+# No trap on TERM or INT: bash runs the EXIT trap at once when a signal ends
+# it, so a cancelled job removes the stack without waiting for the wp or curl
+# call in progress. A signal trap would run only after that call returns.
 
 mkdir "$tmp/stack" "$tmp/bin"
 : > "$tmp/baseline"

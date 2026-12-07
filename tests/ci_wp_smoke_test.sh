@@ -126,7 +126,7 @@ case "${1:-} ${2:-}" in
     if [[ "${4:-}" == --network ]]; then
       [[ -z "${STUB_NET_ACTIVATE_FAIL:-}" ]] || boom "network activation failed"
     else
-      if [[ -n "${STUB_HANG:-}" ]]; then : > "$st/hanging"; sleep 3; fi
+      if [[ -n "${STUB_HANG:-}" ]]; then echo "$$" > "$st/hanging"; exec sleep 30; fi
       [[ -z "${STUB_ACTIVATE_FAIL:-}" ]] || boom "Plugin could not be activated"
     fi
     [[ -z "${STUB_WP_STDERR:-}" ]] || printf '%b' "$STUB_WP_STDERR" >&2
@@ -734,18 +734,25 @@ expect 3 'wp core multisite-convert failed' "the conversion fails: exit 3"
 expect 3 '^ERROR \[smoke\.pages\] ' "the conversion fails: the failures before it were reported"
 torn_down "the conversion fails: the stack is removed"
 
-# A cancelled run (SIGTERM) removes the stack too.
+# A cancelled run (SIGTERM) removes the stack too, at once: it does not wait
+# for the wp call in progress (30 s in the stand-in).
 rm -rf -- "$tmp/rec" "$tmp/state"; mkdir -p "$tmp/rec" "$tmp/state"
 STUB_HANG=1 PATH="$tmp/dockerbin:$BASE_PATH" STUB_REC="$tmp/rec" STUB_STATE="$tmp/state" STUB_BIN="$tmp/bin" \
   "$BASH_BIN" "$SCRIPT" "${ARGS[@]}" > "$tmp/term.out" 2>&1 &
 pid=$!
 i=0
 while [[ ! -e "$tmp/state/hanging" && $i -lt 100 ]]; do sleep 0.1; i=$((i + 1)); done
+started=$SECONDS
 kill -TERM "$pid" 2>/dev/null
 wait "$pid"; rc=$?
+took=$((SECONDS - started))
+# The stand-in's wp call outlives the script (the real one ends with its
+# container): stop it here.
+kill "$(cat "$tmp/state/hanging" 2>/dev/null)" 2>/dev/null
 out="$(< "$tmp/term.out")"
 if [[ $rc -eq 143 ]]; then note "ok: SIGTERM: exit 143"; else error "SIGTERM: want exit 143, got $rc:"$'\n'"$out"; fi
 torn_down "SIGTERM: the stack is removed"
+if [[ $took -lt 15 ]]; then note "ok: SIGTERM: no wait for the call in progress"; else error "SIGTERM: the run ended after ${took}s"; fi
 lacks 'rule +level +result' "SIGTERM: the run stops"
 
 # The script leaves nothing in the temp directory.
