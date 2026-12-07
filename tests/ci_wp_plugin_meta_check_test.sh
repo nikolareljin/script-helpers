@@ -122,8 +122,9 @@ EOF
 # set_line <file> <ERE of the line> <new line>: replace matching lines; an
 # empty new line deletes them.
 set_line() {
-  awk -v re="$2" -v new="$3" '$0 ~ re { if (new != "") print new; next } { print }' "$1" > "$1.new" \
-    && cat "$1.new" > "$1" && rm -f -- "$1.new"
+  case "$1" in "$tmp"/case*) ;; *) error "set_line: not a generated file: $1"; return 1 ;; esac
+  awk -v re="$2" -v new="$3" '$0 ~ re { if (new != "") print new; next } { print }' "$1" > "$tmp/edit.new" \
+    && cat "$tmp/edit.new" > "$1"
 }
 
 # run <args...>: the script on $d; sets out and rc.
