@@ -560,12 +560,13 @@ if [[ -n "$assert_abs" ]] && ! is_off smoke.assert; then
   chmod +x "$tmp/bin/wp" "$tmp/bin/curl"
   assert_cmd=("$assert_abs")
   [[ -x "$assert_abs" ]] || assert_cmd=(bash "$assert_abs")
+  # Printed while it runs (guards_run_untrusted in lib/guards.sh), so a script
+  # that hangs shows where. On stdout, as show_log.
   rc=0
-  WP_SMOKE_WP="$tmp/bin/wp" WP_SMOKE_CURL="$tmp/bin/curl" WP_SMOKE_URL="$BASE_URL" \
-    WP_SMOKE_COOKIES="$COOKIES" WP_SMOKE_SLUG="$slug" WP_SMOKE_PROJECT="$project" \
-    WP_SMOKE_COMPOSE_FILE="$compose_file" \
-    "${assert_cmd[@]}" < /dev/null > "$tmp/assert.log" 2>&1 || rc=$?
-  show_log assert "$tmp/assert.log"
+  guards_run_untrusted assert env WP_SMOKE_WP="$tmp/bin/wp" WP_SMOKE_CURL="$tmp/bin/curl" \
+    WP_SMOKE_URL="$BASE_URL" WP_SMOKE_COOKIES="$COOKIES" WP_SMOKE_SLUG="$slug" \
+    WP_SMOKE_PROJECT="$project" WP_SMOKE_COMPOSE_FILE="$compose_file" \
+    "${assert_cmd[@]}" < /dev/null 2>&1 || rc=$?
   [[ $rc -eq 0 ]] || fail smoke.assert "$assert exited $rc"
   guards_pass smoke.assert
 fi
