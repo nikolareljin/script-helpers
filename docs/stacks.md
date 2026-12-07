@@ -316,13 +316,17 @@ ERROR [block.asset-deps] block my-plugin/chart: editorScript handle 'my-plugin-c
   caller's checkout or the container's working directory is not read; a
   `--wp` wrapper decides this for the command it runs. wp's output is printed
   with a `wp: ` prefix, CR as LF, and in GitHub Actions between
-  `::stop-commands::` and a random token. Report values are matched as text,
-  never evaluated, and printed with control and non-ASCII bytes as `?`.
+  `::stop-commands::` and a random token, which is printed on a line of its
+  own. Report values are matched as text, never evaluated, and printed with
+  control and non-ASCII bytes as `?`, `::` as `:?` and `##[` as `##?`. A block
+  name that is not `namespace/name` in lower-case letters, digits and `-`, or
+  a version with other characters than letters, digits, `.` and `-`, is
+  exit 3 and is not printed.
 
 Exit codes: 0 no error-level failure (also when the rule is `off`); 1 an
 error-level failure; 2 bad arguments; 3 the check could not run: `wp` or
 `docker` is missing, wp failed, the plugin is not active or not loaded, or the
-report is incomplete. No level lowers 3.
+report is incomplete or holds a bad block name or version. No level lowers 3.
 
 #### A missing `react-jsx-runtime` before WordPress 6.6
 

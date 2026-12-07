@@ -1644,7 +1644,8 @@ Exit codes:
 level, or --container-user without --container.
 3  The check could not run: wp or docker is missing, wp failed, the plugin
 is not active, WordPress could not be loaded without it, or the output
-was not the expected report. No level lowers this.
+was not the expected report, or held a bad block name or version. No
+level lowers this.
 ```
 
 Example:

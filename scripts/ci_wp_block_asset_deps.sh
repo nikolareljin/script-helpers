@@ -28,7 +28,8 @@
 #      level, or --container-user without --container.
 #   3  The check could not run: wp or docker is missing, wp failed, the plugin
 #      is not active, WordPress could not be loaded without it, or the output
-#      was not the expected report. No level lowers this.
+#      was not the expected report, or held a bad block name or version. No
+#      level lowers this.
 # EXAMPLE:
 #   scripts/ci_wp_block_asset_deps.sh --plugin my-plugin --container my-wpcli
 # ----------------------------------------------------
@@ -60,7 +61,8 @@
 # wp's output is printed with a prefix, CR as LF, between ::stop-commands::
 # and a random token in GitHub Actions. Report values are matched as text,
 # never evaluated or used in arithmetic, and printed as ASCII without control
-# characters.
+# characters, '::' or '##['. A block name or version of another shape than
+# WordPress gives them is exit 3 and is not printed.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -100,12 +102,15 @@ while [[ $# -gt 0 ]]; do
 done
 
 # clean <text> [max]: the text as it may be printed: control and non-ASCII
-# bytes become '?', at most <max> characters (default 80). Every value read
-# from wp goes through here, so none can start a workflow command.
+# bytes become '?', '::' becomes ':?' and '##[' becomes '##?', at most <max>
+# characters (default 80). Every value read from wp goes through here, so
+# none can be or start a workflow command ('::name::' or '##[name]').
 # The byte range ' -~', not [:print:]: busybox tr takes no class with -c.
 clean() {
   local s
   s="$(printf '%s' "$1" | LC_ALL=C tr -c ' -~' '?')"
+  s="${s//::/:?}"
+  s="${s//##\[/##?}"
   printf '%s' "${s:0:${2:-80}}"
 }
 
@@ -188,7 +193,9 @@ show_log() {
     echo "::stop-commands::$token" >&2
   fi
   tr '\r' '\n' < "$tmp/log" | sed 's/^/wp: /' >&2
-  [[ -z "$token" ]] || echo "::$token::" >&2
+  # On a line of its own: a log without a final newline would otherwise hold
+  # the token on its last line, and commands would stay off for the job.
+  [[ -z "$token" ]] || printf '\n::%s::\n' "$token" >&2
 }
 
 # run_report [wp global option]: one wp eval-file run; the report lands in
@@ -217,14 +224,18 @@ RE_HEAD='^[{]"tool":"wp_block_asset_deps","wp_version":"([^"\\]*)","plugin":"([^
 RE_BLOCK='^[{]"block":"([^"\\]*)","script_modules":([0-9]+)[}],?$'
 RE_FINDING='^[{]"problem":"(handle|dependency)","block":"([^"\\]*)","field":"([^"\\]*)","handle":"([^"\\]*)","missing":"([^"\\]*)","via":"([^"\\]*)"[}],?$'
 RE_FOOT='^"block_count":([0-9]+),"finding_count":([0-9]+)[}]$'
+# What WordPress accepts as a block name, and the characters of a version.
+RE_NAME='^[a-z0-9-]+/[a-z0-9-]+$'
+RE_VERSION='^[0-9A-Za-z.-]+$'
 
 # parse_report <label>: reads $tmp/run.out and sets R_VERSION, R_ACTIVE, R_LOADED, R_BLOCKS and
 # R_MODULE_BLOCKS (block names, one per line; the second: blocks with a
 # script module) and the F_* arrays, one entry per finding. Exits 3 unless the
 # report has one header, one footer, and the element counts the footer states
-# (compared as text).
+# (compared as text), and unless the version and every block name have the
+# shape WordPress gives them: such a value is not printed.
 parse_report() {
-  local line heads=0 foots=0 nblocks=0 want_blocks="" want_findings=""
+  local line heads=0 foots=0 nblocks=0 want_blocks="" want_findings="" bad_names=0 name mods
   R_VERSION=""; R_ACTIVE=""; R_LOADED=""; R_BLOCKS=""; R_MODULE_BLOCKS=""
   F_PROBLEM=(); F_BLOCK=(); F_FIELD=(); F_HANDLE=(); F_MISSING=(); F_VIA=()
   while IFS= read -r line || [[ -n "$line" ]]; do
@@ -234,8 +245,10 @@ parse_report() {
       R_VERSION="${BASH_REMATCH[1]}"; R_ACTIVE="${BASH_REMATCH[3]}"; R_LOADED="${BASH_REMATCH[4]}"
     elif [[ "$line" =~ $RE_BLOCK ]]; then
       nblocks=$((nblocks + 1))
-      R_BLOCKS="${R_BLOCKS}${BASH_REMATCH[1]}"$'\n'
-      [[ "${BASH_REMATCH[2]}" == 0 ]] || R_MODULE_BLOCKS="${R_MODULE_BLOCKS}${BASH_REMATCH[1]}"$'\n'
+      name="${BASH_REMATCH[1]}"; mods="${BASH_REMATCH[2]}"
+      [[ "$name" =~ $RE_NAME ]] || bad_names=$((bad_names + 1))
+      R_BLOCKS="${R_BLOCKS}${name}"$'\n'
+      [[ "$mods" == 0 ]] || R_MODULE_BLOCKS="${R_MODULE_BLOCKS}${name}"$'\n'
     elif [[ "$line" =~ $RE_FINDING ]]; then
       F_PROBLEM+=("${BASH_REMATCH[1]}"); F_BLOCK+=("${BASH_REMATCH[2]}"); F_FIELD+=("${BASH_REMATCH[3]}")
       F_HANDLE+=("${BASH_REMATCH[4]}"); F_MISSING+=("${BASH_REMATCH[5]}"); F_VIA+=("${BASH_REMATCH[6]}")
@@ -248,6 +261,10 @@ parse_report() {
     show_log out
     die3 "wp eval-file did not print one complete report ($1)"
   fi
+  [[ $bad_names -eq 0 ]] \
+    || die3 "the report names $bad_names block type(s) with a name WordPress does not accept ($1)"
+  [[ "$R_VERSION" =~ $RE_VERSION ]] \
+    || die3 "the report holds no valid WordPress version ($1)"
 }
 
 echo "Checking block assets of plugin $plugin${container:+ in container $container} (WordPress at $path)"

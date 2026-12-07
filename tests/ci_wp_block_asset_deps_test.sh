@@ -46,7 +46,8 @@ cd "$tmp" || exit 1
 # ---------------------------------------------------------- the stand-ins
 # wp: records its arguments, directory, config and stdin per run (base: with
 # --skip-plugins; check: without) and prints the report in STUB_BASE or
-# STUB_CHECK. STUB_FAIL=<run> fails that run, STUB_INJECT adds hostile lines.
+# STUB_CHECK. STUB_FAIL=<run> fails that run, STUB_INJECT adds hostile lines,
+# STUB_NONL ends stderr without a newline.
 mkdir -p "$tmp/bin" "$tmp/wpbin" "$tmp/dockerbin" "$tmp/rec"
 cat > "$tmp/bin/fake-wp" <<EOF
 #!/usr/bin/env bash
@@ -64,6 +65,7 @@ if [[ -n "${STUB_INJECT:-}" ]]; then
   printf '::warning::from stdout\n'
 fi
 if [[ "${STUB_FAIL:-}" == "$run" ]]; then echo "Error: stub failure" >&2; exit 1; fi
+[[ -z "${STUB_NONL:-}" ]] || printf 'Warning: no newline at the end' >&2
 if [[ "$run" == base ]]; then cat "$STUB_BASE"; else cat "$STUB_CHECK"; fi
 EOF
 chmod +x "$tmp/bin/fake-wp"
@@ -426,11 +428,41 @@ expect 0 '^::warning title=block\.asset-deps::' "CI: ::warning annotation at war
 # Hostile values: an escape sequence, a tab, a workflow command, an encoded
 # newline, a non-ASCII byte. The report format has no quote or backslash.
 esc="$(printf '\033')"; tab="$(printf '\t')"; hi="$(printf '\303\251')"
-report "$tmp/check.json" on "6.5${esc}[31m" 0 "$CORE fixture/jsx" \
-  "$(finding dependency fixture/jsx editorScript "h${tab}1${esc}[2J" "%0A::error::dep${hi}" "::add-mask::x")"
+report "$tmp/check.json" on 6.5.5 0 "$CORE fixture/jsx" \
+  "$(finding dependency fixture/jsx editorScript "h${tab}1${esc}[2J" "%0A::error::dep${hi}" "::add-mask::x")" \
+  "$(finding handle fixture/jsx "::notice::f" "##[error]h" "##[error]h" "")"
 all="$(STUB_INJECT=1 GITHUB_ACTIONS=true PATH="$tmp/wpbin:$BASE_PATH" "$BASH_BIN" "$SCRIPT" "${ARGS[@]}" 2>&1)"; rc=$?
 out="$all"
-expect 1 "handle 'h\\?1\\?\\[2J' depends on '%250A::error::dep\\?\\?', which is not registered on WordPress 6\\.5\\?\\[31m \\(through ::add-mask::x\\)" "CI: report values printed without control or non-ASCII bytes"
+expect 1 "handle 'h\\?1\\?\\[2J' depends on '%250A:\\?error:\\?dep\\?\\?', which is not registered on WordPress 6\\.5\\.5 \\(through :\\?add-mask:\\?x\\)" "CI: report values printed without control or non-ASCII bytes, :: broken"
+expect 1 "block fixture/jsx: :\\?notice:\\?f handle '##\\?error\\]h' is not registered" "CI: ##[ and :: in a value are broken"
+# No workflow command anywhere but the start of the rule's own annotation.
+if sed -e 's/^::error title=block\.asset-deps:://' -e '/^::stop-commands::[0-9a-f]*$/d' -e '/^::[0-9a-f]*::$/d' <<<"$all" | grep -E '::|##\[' | grep -v '^wp: ' >/dev/null; then
+  error "CI: :: or ##[ from a report value reached the log:"$'\n'"$all"
+else
+  note "ok: CI: no :: or ##[ from a report value in the log"
+fi
+run "${ARGS[@]}"
+lacks '::|##\[' "plain output: no :: or ##[ from a report value"
+# A block name or version WordPress would not produce is not printed at all.
+for bad in '##[error]x/y' '::warning::x/y' 'Fixture/Jsx' 'noslash'; do
+  report "$tmp/check.json" on 6.5.5 0 "$CORE"
+  sed "s|{\"block\":\"core/image\"|{\"block\":\"$bad\"|" "$tmp/check.json" > "$tmp/badname.json"
+  STUB_CHECK="$tmp/badname.json" GITHUB_ACTIONS=true run "${ARGS[@]}"
+  expect 3 'names 1 block type\(s\) with a name WordPress does not accept' "block name $bad: exit 3"
+  if grep -F -- "$bad" <<<"$out" | grep -v '^wp: ' >/dev/null; then error "block name $bad was printed:"$'\n'"$out"; else note "ok: block name $bad is not printed"; fi
+done
+for bad in '::warning::v' '##[error]v' "6.5${esc}[31m" '6.5 x' ''; do
+  report "$tmp/check.json" on "$bad" 0 "$CORE fixture/jsx"
+  GITHUB_ACTIONS=true run "${ARGS[@]}"
+  expect 3 'the report holds no valid WordPress version' "version '$(printf '%s' "$bad" | LC_ALL=C tr -c ' -~' '?')': exit 3"
+  lacks '^::warning|^##\[|^WordPress ' "a bad version is not printed"
+done
+report "$tmp/check.json" on 6.7-RC1 0 "$CORE fixture/jsx"
+run "${ARGS[@]}"
+expect 0 '^WordPress 6\.7-RC1: 1 block type' "a pre-release version is accepted"
+report "$tmp/check.json" on 6.5.5 0 "$CORE fixture/jsx" \
+  "$(finding dependency fixture/jsx editorScript "h${tab}1${esc}[2J" "%0A::error::dep${hi}" "::add-mask::x")"
+all="$(STUB_INJECT=1 GITHUB_ACTIONS=true PATH="$tmp/wpbin:$BASE_PATH" "$BASH_BIN" "$SCRIPT" "${ARGS[@]}" 2>&1)"; rc=$?
 if LC_ALL=C grep "[^ -~]" <<<"$all" >/dev/null; then error "CI: a control or non-ASCII byte reached the log:"$'\n'"$all"; else note "ok: CI: only printable ASCII in the log"; fi
 errs="$(STUB_INJECT=1 GITHUB_ACTIONS=true PATH="$tmp/wpbin:$BASE_PATH" "$BASH_BIN" "$SCRIPT" "${ARGS[@]}" 2>&1 >/dev/null | tr '\r' '\n')"
 toks="$(sed -n 's/^::stop-commands::\(.*\)$/\1/p' <<<"$errs")"
@@ -453,6 +485,22 @@ if grep -F 'wp: ::error::pwned' <<<"$errs" >/dev/null && grep -F 'wp: ::add-mask
 else
   error "CI: prefixed lines missing:"$'\n'"$errs"
 fi
+# A wp log with no final newline: the token that turns commands back on must
+# still be a line of its own, or they stay off for the rest of the job.
+errs="$(STUB_NONL=1 GITHUB_ACTIONS=true PATH="$tmp/wpbin:$BASE_PATH" "$BASH_BIN" "$SCRIPT" "${ARGS[@]}" 2>&1 >/dev/null)"
+toks="$(sed -n 's/^::stop-commands::\(.*\)$/\1/p' <<<"$errs")"
+ntok=0; closed=0
+while IFS= read -r tok; do
+  [[ -n "$tok" ]] || continue
+  ntok=$((ntok + 1))
+  if grep -Fx "::$tok::" <<<"$errs" >/dev/null; then closed=$((closed + 1)); fi
+done <<<"$toks"
+if [[ $ntok -eq 2 && $closed -eq 2 ]]; then
+  note "ok: CI: a log without a final newline: commands are turned back on"
+else
+  error "CI: log without a final newline: $closed of $ntok stop-commands blocks closed:"$'\n'"$errs"
+fi
+if grep -F 'wp: Warning: no newline at the end' <<<"$errs" >/dev/null; then note "ok: CI: the unterminated line is shown"; else error "CI: unterminated line missing:"$'\n'"$errs"; fi
 # stdout carries only this script's own lines: the report is not echoed.
 outs="$(STUB_INJECT=1 GITHUB_ACTIONS=true PATH="$tmp/wpbin:$BASE_PATH" "$BASH_BIN" "$SCRIPT" "${ARGS[@]}" 2>/dev/null)"
 if grep -E '^::' <<<"$outs" | grep -Ev '^::error title=block\.asset-deps::block fixture/jsx: ' >/dev/null; then
