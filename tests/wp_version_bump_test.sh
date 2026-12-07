@@ -50,7 +50,7 @@ EOF
 }
 sums() { ( cd "$1" && cksum ./* ); }
 
-run() { local s="$1"; shift; out="$(bash "$s" "$@" 2>&1)"; rc=$?; }
+run() { local s="$1"; shift; out="$("$s" "$@" 2>&1)"; rc=$?; }
 expect() {       # <rc> <grep -E pattern> <label>
   if [[ "$rc" -eq "$1" ]] && grep -Eq -- "$2" <<<"$out"; then
     note "ok: $3"
@@ -297,7 +297,7 @@ q="$(make_plugin "$tmp/unread")"
 printf '\377\376{\000\n\000' > "$q/package.json"
 run "$GATE" --workdir "$q" --version 1.2.3
 expect 1 "could not read the version sources" "gate: unreadable sources fail closed"
-out="$(GITHUB_ACTIONS=true bash "$GATE" --workdir "$p" --version 1.2.4 2>&1)"; rc=$?
+out="$(GITHUB_ACTIONS=true "$GATE" --workdir "$p" --version 1.2.4 2>&1)"; rc=$?
 expect 1 "^::error file=my-plugin.php,line=4,title=release.version::Version: is '1.2.3', release is '1.2.4'" "gate: GitHub annotation with file and line"
 
 run "$GATE" --workdir "$p" --ref main

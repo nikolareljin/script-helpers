@@ -149,7 +149,7 @@ versions() {
   local kind="$1" file="$2" new="${3:-}" mode=list nl=1
   [[ $# -ge 3 ]] && mode=replace
   # The last byte: a file without a final newline keeps none.
-  if [[ -s "$file" && "$(tail -c 1 -- "$file" | od -An -c | tr -d ' ')" != '\n' ]]; then nl=0; fi
+  if [[ -s "$file" && "$(tail -c 1 < "$file" | od -An -c | tr -d ' ')" != '\n' ]]; then nl=0; fi
   LC_ALL=C awk -v kind="$kind" -v name="$constant" -v mode="$mode" -v new="$new" -v nl="$nl" '
     # find(s): start of the first value in s (0 if none); sets VL to its length.
     function find(s,   low, st, rest, i, pre) {

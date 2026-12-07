@@ -105,7 +105,7 @@ echo "Release $version in $workdir"
 
 # ---------------------------------------------------------------- version
 rc=0
-bash "$SCRIPT_DIR/wp_version_bump.sh" --show --workdir "$workdir" "${pass[@]+"${pass[@]}"}" \
+"$SCRIPT_DIR/wp_version_bump.sh" --show --workdir "$workdir" "${pass[@]+"${pass[@]}"}" \
   > "$tmp/sources" 2> "$tmp/sources.err" || rc=$?
 if [[ $rc -ne 0 ]]; then
   # Fail closed: sources that cannot be read are not a pass.
