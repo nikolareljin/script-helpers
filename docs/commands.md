@@ -1609,6 +1609,51 @@ Example:
   scripts/ci_python.sh --requirements requirements-dev.txt
 ```
 
+### `scripts/ci_wp_block_asset_deps.sh`
+
+Check, in a running WordPress, that every script and style handle of a plugin's blocks is registered, with every dependency.
+
+```text
+Usage: scripts/ci_wp_block_asset_deps.sh --plugin <slug> [--path <dir>] [--wp <command> | --container <name>] [options]
+  --plugin <slug>           Plugin to check: its directory name in
+                            wp-content/plugins. It must be active.
+  --path <dir>              WordPress root, absolute (default: the current
+                            directory; /var/www/html with --container).
+  --wp <command>            wp-cli command (default: wp). Any command that takes
+                            wp-cli arguments and PHP on stdin, such as a wrapper
+                            around docker compose run. With --container: the
+                            command inside the container.
+  --container <name>        Run wp with docker exec in this running container.
+  --container-user <user>   User for docker exec (name or uid, optional :group).
+  --url <url>               Site to load, for multisite (wp --url).
+  --allow-no-blocks         Pass when the plugin registers no block type.
+  --level <error|warn|off>  Level for every rule not set by id.
+  --rule-level <id=level>   Level for one rule; off skips it. Repeatable.
+  --config <file>           Rule levels file (default: .wp-guards.yml in the current
+                            directory).
+  -h, --help                Show this help message.
+```
+
+Exit codes:
+
+```text
+0  No error-level rule failed (also -h/--help, and when the rule is off).
+1  An error-level rule failed.
+2  Bad input: unknown option, an option without its value, a missing or bad
+--plugin, a bad --path, --wp, --container, --container-user, --url or
+level, or --container-user without --container.
+3  The check could not run: wp or docker is missing, wp failed, the plugin
+is not active, WordPress could not be loaded without it, or the output
+was not the expected report, or held a bad block name or version. No
+level lowers this.
+```
+
+Example:
+
+```text
+  scripts/ci_wp_block_asset_deps.sh --plugin my-plugin --container my-wpcli
+```
+
 ### `scripts/ci_wp_build.sh`
 
 Build a WordPress plugin into a deployable tree and zip, in CI or locally.
