@@ -503,7 +503,7 @@ if hit http; then
   if [[ -z "$readme" ]]; then
     fail meta.external-services "calls a remote service here, and readme.txt was not found" "$(ann "$hit_file")" "$hit_line"
   elif ! has_heading any prefix "external service" "third party service" "third-party service"; then
-    fail meta.external-services "calls a remote service here, and $readme has no 'External services' heading that names it" "$(ann "$hit_file")" "$hit_line"
+    fail meta.external-services "calls a remote service here, and $readme has no 'External services' section" "$(ann "$hit_file")" "$hit_line"
   fi
 fi
 guards_pass meta.external-services
