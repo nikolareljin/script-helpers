@@ -79,7 +79,7 @@ scripts/ci_wp_verify_dist.sh --dir build/my-plugin --allow-entry vendor --min-po
 
 | Rule | Fails on |
 |---|---|
-| `dist.forbidden` | VCS and CI files, `node_modules`, `vendor`, `tests`, `bin`, `scripts`, `docs`, `dist`, IDE dirs, manifests, lockfiles, linter configs, `.env` at the top level, in any case. A block plugin's `build/` is allowed. `--allow-entry vendor` removes a default, `--extra-forbidden <glob>` adds one. |
+| `dist.forbidden` | VCS and CI files, `node_modules`, `vendor`, `tests`, `bin`, `scripts`, `docs`, `dist`, IDE dirs, manifests, lockfiles, linter configs, `.env` at the top level, in any case. A block plugin's `build/` is allowed. Any path with a control character (a newline, a tab) anywhere. `--allow-entry vendor` removes a default, `--extra-forbidden <glob>` adds one. |
 | `dist.dotfiles` | a dotfile or dot-directory anywhere, `vendor/` included (a directory is reported once). |
 | `dist.symlinks` | a symlink. |
 | `dist.strays` | `*.log *.bak *~ *.orig *.rej *.test.js .DS_Store Thumbs.db`. |
@@ -88,7 +88,7 @@ scripts/ci_wp_verify_dist.sh --dir build/my-plugin --allow-entry vendor --min-po
 | `dist.size` | above `--max-size-kb` (default 10240). Above `--warn-size-kb` (default 5120) it only warns. |
 | `dist.pot` | `languages/<slug>.pot` missing or under `--min-pot-strings` strings (off at 0, the default). |
 | `dist.secrets` | a gitleaks finding (`dir`, default rules, a `.gitleaks.toml` in the payload is ignored), including the printable strings of every file and of the `--zip` itself, its comment included (binaries and paths the default rules skip, such as `*.svg` or `*.min.js`) and archives nested up to 3 deep (`--max-archive-depth 3`, gitleaks 8.19 or newer), or a `check_sensitive.sh --binary` hit (machine identifiers, home paths, personal terms; author emails do not block). |
-| `dist.manifest` | the manifest cannot be written, or lies inside the payload. Default path: `<zip without .zip>.manifest.txt`; `--manifest` sets it. |
+| `dist.manifest` | the manifest cannot be written, or lies inside the payload; with `--dir` and `--zip`, the two do not list the same files. Default path: `<zip without .zip>.manifest.txt`; `--manifest` sets it. |
 
 - Levels come from `lib/guards.sh`: `--level`, `--rule-level id=level`, a
   `.wp-guards.yml` in the current directory (or `--config`), then

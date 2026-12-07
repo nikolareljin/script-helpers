@@ -45,6 +45,7 @@
 #   dist.forbidden  VCS/CI files, node_modules, vendor, tests, bin, scripts, docs,
 #                   dist, IDE dirs, manifests, lockfiles, linter configs, .env at
 #                   the top level, in any case. A block plugin's build/ is allowed.
+#                   Any path with a control character (newline, tab) anywhere.
 #   dist.dotfiles   no dotfile or dot-directory anywhere.
 #   dist.symlinks   no symlinks.
 #   dist.strays     no *.log *.bak *~ *.orig *.rej *.test.js .DS_Store Thumbs.db.
@@ -191,6 +192,13 @@ while IFS= read -r -d '' p; do
   done
 done < <(list_paths "$root" -maxdepth 1)
 shopt -u nocasematch
+# A control character (newline, tab, escape) in any path: no plugin needs one,
+# and a newline splits the entry in the line-based manifest.
+while IFS= read -r -d '' p; do
+  if [[ "$p" == *[[:cntrl:]]* ]]; then
+    guards_fail dist.forbidden "control character in a path name" "$(printf '%s' "$p" | LC_ALL=C tr '[:cntrl:]' '?')"
+  fi
+done < <(list_paths "$root")
 guards_pass dist.forbidden
 
 # ---------------------------------------------------------------- dotfiles
@@ -431,7 +439,7 @@ fi
 list_paths "$root" -type f | tr '\0' '\n' > "$tmp/manifest"
 if [[ -n "$manifest" ]]; then
   case "$(cd "$(dirname "$manifest")" 2>/dev/null && pwd)/" in
-    "$root"/*) guards_fail dist.manifest "manifest path is inside the payload" "$manifest" ;;
+    "$root"/*|"${dir:-/nonexistent-dir}"/*) guards_fail dist.manifest "manifest path is inside the payload" "$manifest" ;;
     *) if cat "$tmp/manifest" 2>/dev/null > "$manifest"; then
          echo "Manifest: $manifest ($(wc -l < "$tmp/manifest" | tr -d ' ') files)"
        else
