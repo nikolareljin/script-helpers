@@ -88,6 +88,11 @@ version="${version#[vV]}"
 if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
   die2 "not a release version (X.Y.Z[-pre]): '${ref:-$version}'"
 fi
+# Every path (also those handed to wp_version_bump.sh) is checked here, so a
+# bad one is a usage error (exit 2), not a failed rule.
+for v in "$workdir" "$changelog" "${pass[@]+"${pass[@]}"}"; do
+  case "$v" in *[[:cntrl:]]*) die2 "control character in a path: $(printf '%s' "$v" | LC_ALL=C tr '[:cntrl:]' '?')" ;; esac
+done
 [[ -d "$workdir" ]] || die2 "--workdir not found: $workdir"
 workdir="$(cd "$workdir" && pwd)"
 command -v awk >/dev/null 2>&1 || die2 "awk is not installed"

@@ -134,6 +134,30 @@ printf '{"version": "1.2.3", "x": {"version": "1.2.3"}}\n' > "$p/package.json"
 run "$BUMP" --workdir "$p" --bump patch
 expect 1 'package.json: more than one "version"' "two versions on one JSON line refused"
 
+# WordPress reads headers from the first 8 KB, readme headers end at the
+# first section: a Version: or Stable tag: past those is not a duplicate.
+p="$(make_plugin "$tmp/late")"
+{ printf '/*\n'; i=0; while [[ $i -lt 200 ]]; do printf ' * padding line padding line padding line padding line\n'; i=$((i + 1)); done
+  printf ' * Version: 9.9.9\n */\n'; } >> "$p/my-plugin.php"
+printf '%s\n' '== FAQ ==' 'Stable tag: 9.9.9' >> "$p/readme.txt"
+run "$BUMP" --workdir "$p" --bump patch
+expect 0 'Version is now 1.2.4' "Version: after 8 KB and Stable tag: in a section are ignored"
+same " * Version: 9.9.9" "$(grep 'Version: 9' "$p/my-plugin.php")" "late Version: left alone"
+
+# A control character in a path is refused before anything parses it.
+p="$(make_plugin "$tmp/ctrl")"
+evil=$'x\ta[$(touch '"$tmp"'/MARK)]'
+for opt in --main-file --readme --constant-file; do
+  extra=(); [[ "$opt" == --constant-file ]] && extra=(--version-constant MY_PLUGIN_VERSION)
+  run "$BUMP" --workdir "$p" --show "$opt" "$evil" "${extra[@]+"${extra[@]}"}"
+  expect 2 'control character in a path' "bump: tab in $opt: exit 2"
+  run "$GATE" --workdir "$p" --version 1.2.3 "$opt" "$evil" "${extra[@]+"${extra[@]}"}"
+  expect 2 'control character in a path' "gate: tab in $opt: exit 2"
+done
+run "$GATE" --workdir "$p" --version 1.2.3 --changelog "$evil"
+expect 2 'control character in a path' "gate: tab in --changelog: exit 2"
+if [[ -e "$tmp/MARK" ]]; then error "a path ran a command"; else note "ok: no command ran from a path"; fi
+
 # Missing sources.
 p="$(make_plugin "$tmp/nostable")"
 printf '=== My Plugin ===\n' > "$p/readme.txt"

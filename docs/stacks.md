@@ -123,6 +123,9 @@ scripts/wp_version_bump.sh --show
 - A source found twice (two `Version:` lines, two `"version"` keys, two
   constants), a missing one, a symlink or a UTF-16 file is refused and nothing
   is written. `Stable tag: trunk` is left as it is.
+- `Version:` is read from the first 8 KB of the main file and `Stable tag:`
+  from the readme header (before the first `== Section ==`), as WordPress does.
+  A path with a control character (a tab, a newline) is refused with exit 2.
 - Only the version bytes change: CRLF, trailing spaces, a missing final newline
   and the file mode stay. Each file is written to a temp file next to it and
   moved over the original.

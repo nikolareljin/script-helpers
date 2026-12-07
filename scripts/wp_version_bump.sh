@@ -32,8 +32,8 @@
 # ----------------------------------------------------
 #
 # Sources, each edited only when present and only on the one line that holds it:
-#   header      main file "Version:" header (WordPress reads it case-insensitively)
-#   stable-tag  readme "Stable tag:" ("trunk" is left as it is)
+#   header      main file "Version:" header in the first 8 KB (as WordPress reads it)
+#   stable-tag  readme "Stable tag:" before the first "== Section ==" (trunk is kept)
 #   constant    --version-constant NAME
 #   package     package.json top-level "version"
 #   composer    composer.json "version" (most plugins have none; then skipped)
@@ -85,6 +85,11 @@ case "$bump" in
   *) [[ "$bump" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]] \
        || die2 "--bump must be major, minor, patch or X.Y.Z[-pre]: '$bump'" ;;
 esac
+# Paths are printed tab-separated by --show and named in messages: no
+# control character (tab, newline) may get into one.
+for v in "$workdir" "$main_file" "$readme" "$constant_file"; do
+  case "$v" in *[[:cntrl:]]*) die2 "control character in a path: $(printf '%s' "$v" | LC_ALL=C tr '[:cntrl:]' '?')" ;; esac
+done
 [[ -d "$workdir" ]] || die2 "--workdir not found: $workdir"
 workdir="$(cd "$workdir" && pwd)"
 command -v awk >/dev/null 2>&1 || die2 "awk is not installed"
@@ -109,6 +114,7 @@ if [[ -z "$main_file" ]]; then
     cands=()
     for f in "$workdir"/*.php; do
       [[ -f "$f" ]] || continue
+      case "${f##*/}" in *[[:cntrl:]]*) continue ;; esac
       # awk, not grep -q: no early exit under pipefail, and no binary sniffing.
       if LC_ALL=C awk 'BEGIN { r = 1 } tolower($0) ~ /^([[:space:]]*<\?php)?[[:space:]\/*#@]*plugin name:/ { r = 0; exit } END { exit r }' "$f"; then
         cands+=("${f##*/}")
@@ -151,6 +157,10 @@ versions() {
       if (kind == "header" || kind == "stable-tag") {
         pre = (kind == "header") ? "^([[:space:]]*<\\?php)?[[:space:]/*#@]*version:[[:space:]]*" \
                                  : "^[[:space:]]*stable tag:[[:space:]]*"
+        # WordPress reads headers from the first 8 KB only, and readme
+        # headers end at the first "== Section ==".
+        if (kind == "header" && START >= 8192) return 0
+        if (kind == "stable-tag" && INSEC) return 0
         if (!match(low, pre)) return 0
         st = RSTART + RLENGTH; rest = substr(s, st)
         VL = match(rest, /^[^[:space:]]+/) ? RLENGTH : 0
@@ -173,14 +183,16 @@ versions() {
       return 0
     }
     { s = $0; cr = sub(/\r$/, "", s); out = ""
+      if (s ~ /^[[:space:]]*==[^=].*==[[:space:]]*$/) INSEC = 1
       while ((st = find(s)) > 0) {
-        if (mode == "list") print NR "\t" substr(s, st, VL)
+        if (mode == "list") { v = substr(s, st, VL); gsub(/[[:cntrl:]]/, "?", v); print NR "\t" v }
         out = out substr(s, 1, st - 1) (mode == "list" ? substr(s, st, VL) : new)
         s = substr(s, st + VL)
         if (kind == "header" || kind == "stable-tag") break
       }
       line = out s (cr ? "\r" : "")
       if (mode == "replace") { if (NR > 1) printf "%s\n", prev; prev = line }
+      START += length($0) + 1
     }
     END { if (mode == "replace" && NR > 0) printf "%s%s", prev, (nl ? "\n" : "") }
   ' "$file"
@@ -191,19 +203,21 @@ is_text() {
   [[ "$(LC_ALL=C tr -d '\000' < "$1" | wc -c | tr -d ' ')" == "$(wc -c < "$1" | tr -d ' ')" ]]
 }
 
-# One row per source: kind, file (relative), required (1/0).
-sources=("header	$main_file	1")
-[[ "$no_readme" == true ]] || sources+=("stable-tag	$readme	1")
-[[ -z "$constant" ]] || sources+=("constant	$constant_file	1")
-sources+=("package	package.json	0" "composer	composer.json	0")
+# Sources as parallel arrays: kind, file (relative), required (yes/no).
+S_K=(header); S_F=("$main_file"); S_R=(yes)
+if [[ "$no_readme" != true ]]; then S_K+=(stable-tag); S_F+=("$readme"); S_R+=(yes); fi
+if [[ -n "$constant" ]]; then S_K+=(constant); S_F+=("$constant_file"); S_R+=(yes); fi
+S_K+=(package composer); S_F+=(package.json composer.json); S_R+=(no no)
 
-# found: "kind<TAB>file<TAB>line<TAB>value" rows.
-found=()
-for row in "${sources[@]}"; do
-  IFS=$'\t' read -r kind file req <<<"$row"
+# Found occurrences, parallel arrays: kind, file, line ("-" when a required
+# source is missing), value.
+F_K=(); F_F=(); F_L=(); F_V=()
+add_found() { F_K+=("$1"); F_F+=("$2"); F_L+=("$3"); F_V+=("$4"); }
+for ((si = 0; si < ${#S_K[@]}; si++)); do
+  kind="${S_K[$si]}"; file="${S_F[$si]}"; req="${S_R[$si]}"
   path="$workdir/$file"
   if [[ ! -f "$path" ]]; then
-    [[ $req -eq 1 ]] && found+=("$kind	$file	-	")
+    [[ "$req" == yes ]] && add_found "$kind" "$file" - ""
     continue
   fi
   if ! is_text "$path"; then
@@ -215,15 +229,18 @@ for row in "${sources[@]}"; do
     problem "could not read $file"; continue
   fi
   if [[ -z "$out" ]]; then
-    [[ $req -eq 1 ]] && found+=("$kind	$file	-	")
+    [[ "$req" == yes ]] && add_found "$kind" "$file" - ""
     continue
   fi
-  while IFS=$'\t' read -r ln val; do found+=("$kind	$file	$ln	$val"); done <<<"$out"
+  # awk prints "line<TAB>value"; the value has no control character (made "?").
+  while IFS= read -r l; do add_found "$kind" "$file" "${l%%$'\t'*}" "${l#*$'\t'}"; done <<<"$out"
 done
 [[ $problems -eq 0 ]] || exit 1
 
 if [[ "$show" == true ]]; then
-  printf '%s\n' "${found[@]}"
+  for ((fi_ = 0; fi_ < ${#F_K[@]}; fi_++)); do
+    printf '%s\t%s\t%s\t%s\n' "${F_K[$fi_]}" "${F_F[$fi_]}" "${F_L[$fi_]}" "${F_V[$fi_]}"
+  done
   exit 0
 fi
 
@@ -237,8 +254,8 @@ label() {
 current=""
 for kind in header stable-tag constant package composer; do
   n=0; first=""
-  for r in "${found[@]}"; do
-    IFS=$'\t' read -r k f ln val <<<"$r"
+  for ((x = 0; x < ${#F_K[@]}; x++)); do
+    k="${F_K[$x]}"; f="${F_F[$x]}"; ln="${F_L[$x]}"; val="${F_V[$x]}"
     [[ "$k" == "$kind" ]] || continue
     if [[ "$ln" == - ]]; then
       problem "$f: no $(label "$k") found"; continue
@@ -266,8 +283,8 @@ case "$bump" in
     esac
     # A relative bump needs every source to agree first; an explicit version
     # is how a drifted source is put right.
-    for r in "${found[@]}"; do
-      IFS=$'\t' read -r k f ln val <<<"$r"
+    for ((x = 0; x < ${#F_K[@]}; x++)); do
+      k="${F_K[$x]}"; f="${F_F[$x]}"; ln="${F_L[$x]}"; val="${F_V[$x]}"
       [[ "$k" == stable-tag && "$val" == trunk ]] && continue
       if [[ "$val" != "$current" ]]; then
         problem "$f:$ln: $(label "$k") $val does not match Version: $current in $main_file: pass the new version (--bump X.Y.Z)"
@@ -280,8 +297,8 @@ esac
 # ---------------------------------------------------------------- writes
 # Every new file is built and checked before any original is touched.
 targets=(); staged=(); i=0
-for r in "${found[@]}"; do
-  IFS=$'\t' read -r k f ln val <<<"$r"
+for ((x = 0; x < ${#F_K[@]}; x++)); do
+  k="${F_K[$x]}"; f="${F_F[$x]}"; ln="${F_L[$x]}"; val="${F_V[$x]}"
   if [[ "$k" == stable-tag && "$val" == trunk ]]; then
     echo "$f:$ln: Stable tag: trunk left as it is"; continue
   fi
