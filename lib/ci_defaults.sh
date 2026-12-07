@@ -14,6 +14,7 @@
 #      Gradle:   https://hub.docker.com/_/gradle/tags (pick version-jdkNN)
 #      Go:       https://hub.docker.com/_/golang/tags (pick 1.x)
 #      Gitleaks: https://github.com/gitleaks/gitleaks/releases
+#      WordPress: https://hub.docker.com/_/wordpress/tags (pick X.Y.Z-phpN.N-apache)
 #      Wrangler: https://www.npmjs.com/package/wrangler?activeTab=versions
 #      foxguard: https://github.com/0sec-labs/foxguard/releases (and its checksums.txt)
 #      actionlint: https://github.com/rhysd/actionlint/releases (and its checksums.txt)
@@ -22,7 +23,7 @@
 # 3. Commit with: git commit -m "chore: bump ci default versions"
 # 4. Run sync_script_helpers.sh in consuming repos to propagate the change.
 #
-# LAST UPDATED: 2026-11-20
+# LAST UPDATED: 2026-12-07
 
 # -- Node.js --
 CI_DEFAULT_NODE_VERSION="${CI_DEFAULT_NODE_VERSION:-24-bookworm}"
@@ -62,7 +63,14 @@ CI_DEFAULT_GO_IMAGE="${CI_DEFAULT_GO_IMAGE:-golang}"
 CI_DEFAULT_BASH32_VERSION="${CI_DEFAULT_BASH32_VERSION:-3.2}"
 CI_DEFAULT_BASH32_IMAGE="${CI_DEFAULT_BASH32_IMAGE:-bash}"
 
-# -- WP-CLI (scripts/ci_wp_make_pot.sh --runner docker) --
+# -- WordPress stack (scripts/ci_wp_smoke.sh) --
+# The WordPress and database images of the smoke-test stack; wp-cli comes from
+# CI_DEFAULT_WP_CLI_IMAGE below. The WordPress image is an apache variant of
+# the official image: its pages are loaded inside the container.
+CI_DEFAULT_WP_IMAGE="${CI_DEFAULT_WP_IMAGE:-wordpress:7.1.3-php8.4-apache}"
+CI_DEFAULT_WP_DB_IMAGE="${CI_DEFAULT_WP_DB_IMAGE:-mariadb:10.11}"
+
+# -- WP-CLI (scripts/ci_wp_make_pot.sh --runner docker, scripts/ci_wp_smoke.sh) --
 CI_DEFAULT_WP_CLI_IMAGE="${CI_DEFAULT_WP_CLI_IMAGE:-wordpress:cli-2.12-php8.3}"
 
 # -- WordPress and MariaDB (the real WordPress cases of tests/ci_wp_block_asset_deps_test.sh) --
