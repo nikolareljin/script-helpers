@@ -89,7 +89,7 @@ SCRIPT_HELPERS_DIR="${SCRIPT_HELPERS_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
 # shellcheck source=/dev/null
 source "${SCRIPT_HELPERS_DIR}/helpers.sh"
-shlib_import logging help guards
+shlib_import logging help guards safe_rm
 # shellcheck source=/dev/null
 source "${SCRIPT_HELPERS_DIR}/lib/ci_defaults.sh"
 
@@ -208,7 +208,7 @@ cleanup() {
     dc down -v --remove-orphans --timeout 5 >/dev/null 2>&1 \
       || echo "ci_wp_smoke: docker compose down failed: remove project $project by hand" >&2
   fi
-  rm -rf -- "$tmp"
+  safe_rm_rf "$tmp"
 }
 # Guarded: a subshell inherits this trap. See tests/run_bounded_test.sh.
 trap 'if [[ ${BASHPID-$$} == "$$" ]]; then cleanup; fi' EXIT

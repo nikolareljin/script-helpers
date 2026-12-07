@@ -59,7 +59,7 @@ SCRIPT_HELPERS_DIR="${SCRIPT_HELPERS_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
 # shellcheck source=/dev/null
 source "${SCRIPT_HELPERS_DIR}/helpers.sh"
-shlib_import logging help guards
+shlib_import logging help guards safe_rm
 
 # shown <text>: a plugin value as it may go into a log_* message. A command
 # the caller typed goes through guards_typed_e: shown as typed, not cleaned.
@@ -278,7 +278,7 @@ else
 fi
 
 stage="${abs_out}/${slug}"
-rm -rf -- "$stage"
+safe_rm_rf --under "$abs_out" "$stage"
 mkdir -p "$stage"
 
 # An out-dir inside the plugin is copied into the package by the rsync below:
@@ -362,7 +362,7 @@ fi
 # usual case, so this costs nothing for a plugin without symlinks.
 if [[ "$have_links" -eq 1 ]]; then
   log_info "Resolving internal symlinks into regular files"
-  rm -rf -- "$stage"
+  safe_rm_rf --under "$abs_out" "$stage"
   mkdir -p "$stage"
   guards_run_untrusted rsync rsync -aL ${excludes[@]+"${excludes[@]}"} "${abs_workdir}/" "${stage}/"
 fi

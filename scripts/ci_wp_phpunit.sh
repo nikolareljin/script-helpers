@@ -78,7 +78,7 @@ SCRIPT_HELPERS_DIR="${SCRIPT_HELPERS_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
 # shellcheck source=/dev/null
 source "${SCRIPT_HELPERS_DIR}/helpers.sh"
-shlib_import logging help docker ci_stack fetch trap_stack guards
+shlib_import logging help docker ci_stack fetch trap_stack guards safe_rm
 
 usage() { show_help "${BASH_SOURCE[0]}"; }
 
@@ -362,7 +362,7 @@ else
     fi
   fi
 
-  rm -rf -- "$wp_tests_dir" "$wp_core_dir"
+  safe_rm_rf "$wp_tests_dir" "$wp_core_dir"
   mkdir -p "$wp_tests_dir" "$wp_core_dir"
 
   tmp="$(mktemp -d)"
@@ -372,7 +372,7 @@ else
   # than $BASHPID alone: bash 3.2, which macOS ships, does not define BASHPID,
   # and $$ is the top-level shell's pid in every subshell, so the comparison
   # degrades to always-true there rather than to always-false.
-  trap 'if [[ ${BASHPID-$$} == "$$" ]]; then rm -rf -- "$tmp"; cleanup; fi' EXIT
+  trap 'if [[ ${BASHPID-$$} == "$$" ]]; then safe_rm_rf "$tmp"; cleanup; fi' EXIT
   root="${tmp}/wordpress-develop"
   if ! guards_run_untrusted git git clone -q --depth 1 --branch "$wp_tag" -c advice.detachedHead=false \
       https://github.com/WordPress/wordpress-develop.git "$root"; then

@@ -50,7 +50,7 @@ Functions
 - trap_stack_push [--run function] path
   - Purpose: Register a file or directory for removal on `EXIT`, `HUP`, `INT` and `TERM`.
   - Behavior: A relative path is registered as it resolves at the push; a later `cd` does not change what is removed. With `--run`, `function path` is called instead of `rm -rf`.
-  - Returns: 0 registered; 2 an empty path, `/`, or `--run` without a shell function defined at the push.
+  - Returns: 0 registered; 2 an empty path, `/` or `//`, or `--run` without a shell function defined at the push.
 
 - trap_stack_pop [--keep]
   - Purpose: Take the newest registered path off the stack and remove it (`rm -rf`, or the `--run` function). With `--keep` the path is left in place.

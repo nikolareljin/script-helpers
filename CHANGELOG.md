@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Fixed
+
+- **`rm -rf` refuses an empty path and `/`.** New `lib/safe_rm.sh`: `safe_rm_rf [--under <parent>] <path>...` checks every path before `rm -rf --` runs and exits 2 with nothing removed for an empty path, `/` or `//`, and with `--under` for a path not below the parent or with a `..` component. The `ci_*`, `ci_wp_*`, `build_brew_tarball.sh`, `publish_homebrew.sh`, `docs_site.sh`, `signing_secrets.sh`, `wp_version_bump.sh`, `preflight.sh` and `prepare_public.sh` removals go through it; the hook scripts, which run without the library, test the path in place. `setup-hooks.sh --global --uninstall` with `SCRIPT_HELPERS_HOOKS_HOME=/` ran `rm -rf` on `//lib` and `//scripts`; it now exits 1 before changing anything. `trap_stack_push` and `dir_arg` also refuse `//`. A valid path is removed as before. Bash 3.2 compatible. Docs: `docs/modules/safe_rm.md`. Tests: `tests/safe_rm_test.sh`, `tests/setup_hooks_args_test.sh`, `tests/trap_stack_test.sh` (fail without the fix).
+
 ## 2026-12-07 — v0.68.0
 
 ### Added

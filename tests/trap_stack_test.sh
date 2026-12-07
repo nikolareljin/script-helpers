@@ -213,8 +213,9 @@ run 'trap_stack_push "$WORK/d1"; trap_stack_push "$WORK/d2"; trap_stack_pop --ke
 [[ ! -e "$work/d1" && -d "$work/d2" ]] && note "pop removes the path, pop --keep leaves it" || error "pop/--keep: d1=$([[ -e "$work/d1" ]] && echo left || echo gone) d2=$([[ -e "$work/d2" ]] && echo left || echo gone)"
 # A kept path is off the stack: exit does not remove it.
 [[ -d "$work/d2" ]] || error "a path popped with --keep was removed at exit"
-for bad in "" "/"; do
-  rc=0; BAD="$bad" run 'trap_stack_push "$BAD"' >/dev/null || rc=$?
+# rm is a stand-in: were "//" registered, the exit trap would run rm -rf on it.
+for bad in "" "/" "//"; do
+  rc=0; BAD="$bad" run 'rm() { :; }; trap_stack_push "$BAD"' >/dev/null || rc=$?
   [[ "$rc" -eq 2 ]] || error "trap_stack_push '$bad': rc=$rc, want 2"
 done
 rc=0; run 'trap_stack_pop; trap_stack_pop --keep' >/dev/null || rc=$?
