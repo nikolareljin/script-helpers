@@ -137,8 +137,8 @@ expect() {       # <rc> <grep -E pattern> <label>
     error "$3: want exit $1 and /$2/, got exit $rc:"$'\n'"$out"
   fi
 }
-file_has()   { if grep -Eq -- "$2" "$1"; then note "ok: $3"; else error "$3: /$2/ not in $1:"$'\n'"$(cat "$1")"; fi; }
-file_lacks() { if grep -Eq -- "$2" "$1"; then error "$3: /$2/ in $1:"$'\n'"$(cat "$1")"; else note "ok: $3"; fi; }
+file_has()   { if grep -Eq -- "$2" < "$1"; then note "ok: $3"; else error "$3: /$2/ not in $1:"$'\n'"$(< "$1")"; fi; }
+file_lacks() { if grep -Eq -- "$2" < "$1"; then error "$3: /$2/ in $1:"$'\n'"$(< "$1")"; else note "ok: $3"; fi; }
 
 # ---------------------------------------------------------------------------
 # 1. Headers are normalized; the body is kept.
@@ -258,6 +258,16 @@ run "${ARGS[@]}" --runner podman
 expect 2 'bad --runner' "bad --runner"
 run "${ARGS[@]}" --image --privileged
 expect 2 'bad --image' "an option as --image"
+run "${ARGS[@]}" --pot "$tmp/x.txt"
+expect 2 'must end in .pot' "--pot without .pot"
+run "${ARGS[@]}" --pot "$plugin/../../x.pot"
+expect 2 'no . or .. parts' "--pot with .."
+mkdir -p "$tmp/elsewhere" "$tmp/linked"
+cp -R "$plugin/." "$tmp/linked/"
+rm -rf -- "$tmp/linked/languages"; ln -s "$tmp/elsewhere" "$tmp/linked/languages"
+run --slug my-plugin --name "My Plugin" --bugs-url https://example.com/issues --dir "$tmp/linked"
+expect 2 'refusing a symlink' "languages/ symlink in the plugin refused"
+[[ ! -e "$tmp/elsewhere/my-plugin.pot" ]] && note "ok: nothing written through the symlink" || error "POT written through a symlink"
 run "${ARGS[@]}" --level loud
 expect 2 'invalid level' "bad --level"
 run "${ARGS[@]}" --bogus

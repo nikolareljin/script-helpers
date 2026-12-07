@@ -1664,7 +1664,8 @@ Usage: scripts/ci_wp_make_pot.sh --slug <slug> --name <name> --bugs-url <url> [o
   --name <name>             Product name, used for Project-Id-Version.
   --bugs-url <url>          http(s) URL for Report-Msgid-Bugs-To.
   --dir <path>              Plugin source directory (default: the current directory).
-  --pot <path>              POT to write (default: <dir>/languages/<slug>.pot).
+  --pot <path>              POT to write (default: <dir>/languages/<slug>.pot). Must
+                            end in .pot; no .. parts; no symlink as it or its directory.
   --exclude <list>          Comma-separated paths for wp i18n make-pot --exclude,
                             added to wp-cli's own defaults. Repeatable.
   --min-strings <N>         Fewest strings the new POT needs before it replaces the
@@ -1686,7 +1687,7 @@ Exit codes:
 1  An error-level rule failed; the POT was not replaced.
 2  Bad arguments: unknown option, an option without its value, a missing
 --slug, --name or --bugs-url, a bad slug, name, URL, number or level, a
-missing --dir, or a --dir docker cannot mount.
+missing --dir, a bad --pot or a symlinked POT, or a --dir docker cannot mount.
 3  The POT could not be generated: neither wp nor docker is available, or
 wp i18n make-pot failed or wrote no POT, or the POT could not be
 written. No level lowers this.

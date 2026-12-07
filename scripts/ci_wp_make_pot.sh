@@ -7,7 +7,8 @@
 #   --name <name>             Product name, used for Project-Id-Version.
 #   --bugs-url <url>          http(s) URL for Report-Msgid-Bugs-To.
 #   --dir <path>              Plugin source directory (default: the current directory).
-#   --pot <path>              POT to write (default: <dir>/languages/<slug>.pot).
+#   --pot <path>              POT to write (default: <dir>/languages/<slug>.pot). Must
+#                             end in .pot; no .. parts; no symlink as it or its directory.
 #   --exclude <list>          Comma-separated paths for wp i18n make-pot --exclude,
 #                             added to wp-cli's own defaults. Repeatable.
 #   --min-strings <N>         Fewest strings the new POT needs before it replaces the
@@ -25,7 +26,7 @@
 #   1  An error-level rule failed; the POT was not replaced.
 #   2  Bad arguments: unknown option, an option without its value, a missing
 #      --slug, --name or --bugs-url, a bad slug, name, URL, number or level, a
-#      missing --dir, or a --dir docker cannot mount.
+#      missing --dir, a bad --pot or a symlinked POT, or a --dir docker cannot mount.
 #   3  The POT could not be generated: neither wp nor docker is available, or
 #      wp i18n make-pot failed or wrote no POT, or the POT could not be
 #      written. No level lowers this.
@@ -112,6 +113,15 @@ done
 dir="$(cd "$dir" && pwd)"
 [[ -n "$pot" ]] || pot="$dir/languages/$slug.pot"
 case "$pot" in /*) ;; *) pot="$PWD/$pot" ;; esac
+case "$pot" in
+  *.pot) ;;
+  *) die2 "bad --pot: $pot (must end in .pot)" ;;
+esac
+case "/$pot/" in */../*|*/./*|*[[:cntrl:]]*) die2 "bad --pot: $pot (no . or .. parts, no control characters)" ;; esac
+# The plugin is untrusted: a languages/ symlink or a POT symlink would send
+# the write somewhere else.
+pot_dir="$(dirname -- "$pot")"
+[[ ! -L "$pot" && ! -L "$pot_dir" ]] || die2 "refusing a symlink as the POT or its directory: $pot"
 
 # Every rule level is checked now, before minutes of extraction.
 guards_level pot.min-strings >/dev/null || exit 2
@@ -242,7 +252,7 @@ guards_pass pot.headers
 # -------------------------------------------------------------------- write
 same=false
 if [[ -f "$pot" ]] && [[ "$(wc -c < "$pot")" == "$(wc -c < "$tmp/new.pot")" ]] \
-   && [[ "$(cat -- "$pot")" == "$(cat -- "$tmp/new.pot")" ]]; then
+   && [[ "$(< "$pot")" == "$(< "$tmp/new.pot")" ]]; then
   same=true
 fi
 changed=false
@@ -251,9 +261,10 @@ if [[ "$same" == true ]]; then
 elif [[ "$withhold" == true ]]; then
   echo "POT NOT replaced: $pot (an error-level rule failed)"
 else
-  mkdir -p -- "$(dirname -- "$pot")" || { echo "ci_wp_make_pot: could not create the directory of $pot" >&2; exit 3; }
-  cp -- "$tmp/new.pot" "$pot.tmp.$$" && mv -f -- "$pot.tmp.$$" "$pot" \
-    || { rm -f -- "$pot.tmp.$$"; echo "ci_wp_make_pot: could not write $pot" >&2; exit 3; }
+  mkdir -p -- "$pot_dir" || { echo "ci_wp_make_pot: could not create the directory of $pot" >&2; exit 3; }
+  # In place, not a temp file and mv: the POT and its directory were checked
+  # not to be symlinks above, and git holds the previous copy.
+  cat "$tmp/new.pot" > "$pot" || { echo "ci_wp_make_pot: could not write $pot" >&2; exit 3; }
   changed=true
   echo "POT updated: $pot ($count strings)"
 fi

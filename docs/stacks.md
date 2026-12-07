@@ -186,7 +186,9 @@ scripts/ci_wp_make_pot.sh --slug my-plugin --name "My Plugin" \
   so a `wp-cli.yml` in the plugin (and its `require:` PHP) is never loaded.
   For a `block.json`, `make-pot` downloads `block-i18n.json` from
   WordPress trunk, so the run needs network access.
-- Default output: `<dir>/languages/<slug>.pot`; `--pot` sets it.
+- Default output: `<dir>/languages/<slug>.pot`; `--pot` sets it. A POT or POT
+  directory that is a symlink, or a `--pot` with `..` or not ending in `.pot`, is
+  refused with exit 2.
 - In GitHub Actions the step outputs `changed=true|false` and `strings=<N>`
   are set, and failures are annotations.
 - Levels come from `lib/guards.sh`, as for `ci_wp_verify_dist.sh`.
