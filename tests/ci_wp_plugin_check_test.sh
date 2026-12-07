@@ -142,6 +142,10 @@ EOF
 
 argv_case "with exclusions" yes --exclude-directories "vendor,test" --exclude-files ".gitignore"
 argv_case "without exclusions" no
+# An empty password leaves the array of `exec` environment arguments empty.
+# bash 3.2 calls "${empty[@]}" an unbound variable under `set -u`, and the run
+# stopped at the database wait (scripts/local_test_bash32.sh shows it).
+argv_case "empty database password" no --db-password ''
 
 # 6. The plugin-check install retries. It downloads inside the container, where
 #    a DNS miss shows up as 'Download failed. "A valid URL was not provided."',

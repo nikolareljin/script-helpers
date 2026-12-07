@@ -285,7 +285,7 @@ db_exec_env_args=()
 [[ -n "$db_password" ]] && db_exec_env_args+=(-e MYSQL_PWD)
 
 for ((i=0; i<db_wait_seconds; i++)); do
-  if MYSQL_PWD="$db_password" DEBUG=false docker_compose -f "$compose_file" exec "${db_exec_env_args[@]}" -T "$db_service" \
+  if MYSQL_PWD="$db_password" DEBUG=false docker_compose -f "$compose_file" exec ${db_exec_env_args[@]+"${db_exec_env_args[@]}"} -T "$db_service" \
     mysqladmin "${mysqladmin_ping_args[@]}" >/dev/null 2>&1; then
     db_ready="true"
     break
