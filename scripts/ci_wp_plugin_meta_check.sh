@@ -65,7 +65,7 @@ source "${SCRIPT_HELPERS_DIR}/helpers.sh"
 shlib_import logging help guards
 
 usage() { show_help "${BASH_SOURCE[0]}"; }
-die2() { echo "ci_wp_plugin_meta_check: $*" >&2; exit 2; }
+die2() { echo "ci_wp_plugin_meta_check: $(guards_clean "$*" 0)" >&2; exit 2; }
 
 RULES="meta.text-domain meta.requires meta.tested-up-to meta.stable-tag meta.license meta.license-file meta.readme-sections meta.external-services meta.uninstall meta.pot meta.dev-leftovers"
 for r in $RULES; do
@@ -95,15 +95,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# clean <text>: the text as it may be printed: control and non-ASCII bytes
-# become '?', at most 80 characters. Every value read from the plugin goes
-# through here, so none can start a workflow command or break the JSON.
-# The byte range ' -~', not [:print:]: busybox tr takes no class with -c.
-clean() {
-  local s
-  s="$(printf '%s' "$1" | LC_ALL=C tr -c ' -~' '?')"
-  printf '%s' "${s:0:80}"
-}
+# clean <text>: the text as it may be printed (guards_clean in lib/guards.sh):
+# control and non-ASCII bytes become '?', '::' becomes ':?' and '##[' becomes
+# '##?', at most 80 characters. Every value read from the plugin goes through
+# here, so none can be or start a workflow command.
+clean() { guards_clean "$1"; }
 
 for v in "$dir" "$slug" "$main_file" "$json" "${excludes[@]+"${excludes[@]}"}"; do
   case "$v" in *[[:cntrl:]]*) die2 "control character in an argument: $(clean "$v")" ;; esac
@@ -226,7 +222,7 @@ ann() { local p="${1#./}"; printf '%s' "${rel:+$rel/}$p"; }
 main_ann="$(ann "$main_file")"
 readme_ann="$(ann "${readme:-readme.txt}")"
 
-echo "Checking $root (slug: $slug, main file: $main_file)"
+echo "Checking $(guards_clean "$root" 0) (slug: $slug, main file: $(guards_clean "$main_file" 0))"
 
 # fail <id> <message> [file] [line]: guards_fail, and kept for --json.
 F_IDS=(); F_MSGS=()
@@ -572,6 +568,6 @@ if [[ -n "$json_abs" ]]; then
   # Checked again: the run may have taken a while.
   json_ok || die2 "bad --json: $json (no symlink, no directory, not through a symlink in the plugin)"
   cat "$tmp/report.json" > "$json_abs" || die2 "could not write --json: $json"
-  echo "JSON: $json"
+  echo "JSON: $(guards_clean "$json" 0)"
 fi
 exit "$status"

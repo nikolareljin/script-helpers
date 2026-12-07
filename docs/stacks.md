@@ -96,6 +96,11 @@ scripts/ci_wp_verify_dist.sh --dir build/my-plugin --allow-entry vendor --min-po
   payload is not read: a package does not relax its own checks.
 - `--max-size-kb` is a hard stop. No level, not even `off`, lowers it. Raising
   it above 25600 needs `--allow-oversize`.
+- The payload is untrusted input. No file name, header value or line of
+  `unzip` output runs as a GitHub workflow command: `unzip` output is printed
+  with an `unzip: ` prefix (in Actions between `::stop-commands::` and a
+  random token), and names and values in messages have control characters
+  as `?` and `##[` as `##?`. See [guards](modules/guards.md).
 - `dist.secrets` fails closed: no gitleaks, or a file whose strings cannot be
   read, fails the rule with "credentials NOT checked". Install the pinned release with
   `scripts/ci_security.sh --install-gitleaks`. Only file and rule are printed,
@@ -130,6 +135,9 @@ scripts/wp_version_bump.sh --show
   and the file mode stay. Each file is written to a temp file next to it and
   moved over the original.
 - Changelogs are not written; `ci_wp_release_gate.sh` checks them.
+- The plugin is untrusted input. File names and version values in messages
+  have control and non-ASCII bytes as `?`, `::` as `:?` and `##[` as `##?`, so
+  none runs as a GitHub workflow command. `--show` changes only `##[`.
 
 Exit codes: 0 bumped or nothing to change; 1 a source is missing, duplicated,
 disagrees or cannot be written; 2 bad arguments.
@@ -155,6 +163,12 @@ scripts/ci_wp_release_gate.sh --ref "$GITHUB_REF" --rule-level release.upgrade-n
 Each failure names the file, the line and both values. Versions are compared
 as strings, so `1.2.30` never matches `1.2.3`. Levels as for
 `ci_wp_verify_dist.sh`. `--no-readme` skips the readme rules and `Stable tag:`.
+
+The plugin is untrusted input. When the sources cannot be read, the errors of
+`wp_version_bump.sh` are printed with a `sources: ` prefix (in Actions between
+`::stop-commands::` and a random token), and file names and version values in
+messages have control characters as `?` and `##[` as `##?`, so none runs as a
+GitHub workflow command.
 
 Exit codes: 0 every error-level rule passed; 1 an error-level rule failed or
 the sources could not be read; 2 bad arguments or a ref with no version.
@@ -191,6 +205,10 @@ scripts/ci_wp_make_pot.sh --slug my-plugin --name "My Plugin" \
   part; otherwise exit 2.
 - In GitHub Actions the step outputs `changed=true|false` and `strings=<N>`
   are set, and failures are annotations.
+- wp-cli's output holds file names and strings of the plugin. It is printed
+  with a `make-pot: ` prefix and `##[` as `##?`, in Actions between
+  `::stop-commands::` and a random token that is always a line of its own, so
+  no line of it runs as a GitHub workflow command.
 - Levels come from `lib/guards.sh`, as for `ci_wp_verify_dist.sh`.
 
 Exit codes: 0 the POT is current or was replaced; 1 an error-level rule

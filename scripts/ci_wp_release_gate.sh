@@ -39,6 +39,11 @@
 #   release.upgrade-notice   readme "== Upgrade Notice ==" has a "= X.Y.Z =" entry.
 # The sources are read by wp_version_bump.sh --show, so the gate and the bump
 # script never disagree about where a version lives.
+#
+# The plugin is untrusted, and its file names and version values are printed.
+# None may run as a GitHub workflow command: wp_version_bump.sh's errors go
+# through guards_log_untrusted, every other value through guards_clean or
+# guards_fail.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -49,7 +54,7 @@ source "${SCRIPT_HELPERS_DIR}/helpers.sh"
 shlib_import logging help guards
 
 usage() { show_help "${BASH_SOURCE[0]}"; }
-die2() { echo "ci_wp_release_gate: $*" >&2; exit 2; }
+die2() { echo "ci_wp_release_gate: $(guards_clean "$*" 0)" >&2; exit 2; }
 
 RULES="release.version release.changelog release.readme-changelog release.upgrade-notice"
 for r in $RULES; do guards_rule_register "$r" error || exit 2; done
@@ -101,7 +106,7 @@ tmp="$(mktemp -d)"
 # Guarded: a subshell inherits this trap. See tests/run_bounded_test.sh.
 trap 'if [[ ${BASHPID-$$} == "$$" ]]; then rm -rf -- "$tmp"; fi' EXIT
 
-echo "Release $version in $workdir"
+echo "Release $version in $(guards_clean "$workdir" 0)"
 
 # ---------------------------------------------------------------- version
 rc=0
@@ -109,7 +114,9 @@ rc=0
   > "$tmp/sources" 2> "$tmp/sources.err" || rc=$?
 if [[ $rc -ne 0 ]]; then
   # Fail closed: sources that cannot be read are not a pass.
-  sed 's/^/  /' "$tmp/sources.err" >&2
+  # Its errors quote file names and file content. Leading spaces are no
+  # prefix: the runner trims them before it looks for '::'.
+  guards_log_untrusted sources "$tmp/sources.err"
   guards_fail release.version "could not read the version sources (wp_version_bump.sh exit $rc)"
 else
   label() {

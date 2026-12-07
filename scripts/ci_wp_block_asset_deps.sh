@@ -73,8 +73,8 @@ source "${SCRIPT_HELPERS_DIR}/helpers.sh"
 shlib_import logging help guards
 
 usage() { show_help "${BASH_SOURCE[0]}"; }
-die2() { echo "ci_wp_block_asset_deps: $*" >&2; exit 2; }
-die3() { echo "ci_wp_block_asset_deps: $*: block assets NOT checked" >&2; exit 3; }
+die2() { echo "ci_wp_block_asset_deps: $(guards_clean "$*" 0)" >&2; exit 2; }
+die3() { echo "ci_wp_block_asset_deps: $(guards_clean "$*" 0): block assets NOT checked" >&2; exit 3; }
 
 RULE=block.asset-deps
 guards_rule_register "$RULE" error || exit 2
@@ -101,18 +101,12 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# clean <text> [max]: the text as it may be printed: control and non-ASCII
-# bytes become '?', '::' becomes ':?' and '##[' becomes '##?', at most <max>
-# characters (default 80). Every value read from wp goes through here, so
-# none can be or start a workflow command ('::name::' or '##[name]').
-# The byte range ' -~', not [:print:]: busybox tr takes no class with -c.
-clean() {
-  local s
-  s="$(printf '%s' "$1" | LC_ALL=C tr -c ' -~' '?')"
-  s="${s//::/:?}"
-  s="${s//##\[/##?}"
-  printf '%s' "${s:0:${2:-80}}"
-}
+# clean <text> [max]: the text as it may be printed (guards_clean in
+# lib/guards.sh): control and non-ASCII bytes become '?', '::' becomes ':?'
+# and '##[' becomes '##?', at most <max> characters (default 80). Every value
+# read from wp goes through here, so none can be or start a workflow command
+# ('::name::' or '##[name]').
+clean() { guards_clean "$1" "${2:-80}"; }
 
 for v in "$plugin" "$path" "$wp" "$container" "$container_user" "$url"; do
   case "$v" in *[[:cntrl:]]*) die2 "control character in an argument: $(clean "$v")" ;; esac
@@ -176,26 +170,14 @@ else
 fi
 
 # show_log <err|out|all>: the last wp run's stderr, stdout or both, on stderr.
-# The plugin controls text in it, so no line may start a GitHub workflow
-# command: CR becomes LF, every line gets a visible prefix, and in Actions
-# the block sits between ::stop-commands:: and its random token.
+# The plugin controls text in it, so no line may be a GitHub workflow
+# command: see guards_log_untrusted in lib/guards.sh.
 show_log() {
-  local token=""
   case "$1" in
-    all) cat "$tmp/run.out" "$tmp/run.err" > "$tmp/log" ;;
-    out) cat "$tmp/run.out" > "$tmp/log" ;;
-    *) cat "$tmp/run.err" > "$tmp/log" ;;
+    all) guards_log_untrusted wp "$tmp/run.out" "$tmp/run.err" ;;
+    out) guards_log_untrusted wp "$tmp/run.out" ;;
+    *) guards_log_untrusted wp "$tmp/run.err" ;;
   esac
-  [[ -s "$tmp/log" ]] || return 0
-  if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
-    token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-    [[ ${#token} -eq 32 ]] || token="wpdeps$$$RANDOM$RANDOM$RANDOM"
-    echo "::stop-commands::$token" >&2
-  fi
-  tr '\r' '\n' < "$tmp/log" | sed 's/^/wp: /' >&2
-  # On a line of its own: a log without a final newline would otherwise hold
-  # the token on its last line, and commands would stay off for the job.
-  [[ -z "$token" ]] || printf '\n::%s::\n' "$token" >&2
 }
 
 # run_report [wp global option]: one wp eval-file run; the report lands in
@@ -267,7 +249,7 @@ parse_report() {
     || die3 "the report holds no valid WordPress version ($1)"
 }
 
-echo "Checking block assets of plugin $plugin${container:+ in container $container} (WordPress at $path)"
+echo "Checking block assets of plugin $plugin${container:+ in container $container} (WordPress at $(guards_clean "$path" 0))"
 
 # ------------------------------------------------------------- without it
 run_report "--skip-plugins=$plugin"

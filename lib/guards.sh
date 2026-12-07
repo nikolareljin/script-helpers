@@ -24,8 +24,10 @@ _GUARDS_FILE_LEVEL=""
 _GUARDS_FILE_RULES=""
 GUARDS_REST=()
 
-# Usage: _guards_err <message...>; usage error on stderr.
-_guards_err() { echo "[guards] $*" >&2; }
+# Usage: _guards_err <message...>; usage error on stderr. The message quotes
+# values from .wp-guards.yml, which the checked repository may hold, so it
+# goes through guards_clean.
+_guards_err() { echo "[guards] $(guards_clean "$*" 0)" >&2; }
 
 # Usage: _guards_lower <text>; prints the text in lower case.
 _guards_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
@@ -248,6 +250,61 @@ _guards_gh_escape() {
   printf '%s' "$s"
 }
 
+# Usage: guards_clean <text> [max]; prints the text as it may go to a CI log:
+# control and non-ASCII bytes become '?', '::' becomes ':?' and '##[' becomes
+# '##?', cut to <max> characters (default 80; 0: no limit). For a value read
+# from untrusted input (a file name, a header value) in a message: it cannot
+# be or start a GitHub workflow command ('::name::', or '##[name]' anywhere
+# in a line).
+# The byte range ' -~', not [:print:]: busybox tr takes no class with -c.
+guards_clean() {
+  local s max="${2:-80}"
+  s="$(printf '%s' "${1:-}" | LC_ALL=C tr -c ' -~' '?')" || s=""
+  s="${s//::/:?}"
+  s="${s//##\[/##?}"
+  [[ "$max" =~ ^[0-9]+$ ]] || max=80
+  if [[ $max -gt 0 ]]; then s="${s:0:$max}"; fi
+  printf '%s' "$s"
+}
+
+# Usage: guards_log_untrusted <prefix> <file>...; prints the files (output of
+# a tool that ran on untrusted input) on stderr so that no line is a GitHub
+# workflow command: CR becomes LF, every line starts with '<prefix>: ', '##['
+# becomes '##?', and when GITHUB_ACTIONS is set the block sits between
+# '::stop-commands::<token>' and '::<token>::', with a new random token per
+# call. The closing token is on a line of its own: after a log without a
+# final newline it would otherwise sit on the log's last line, behind the
+# prefix, and commands would stay off for the rest of the job.
+# A missing, unreadable or empty file is skipped; nothing is printed when all
+# are. The prefix is letters, digits, space, '.', '_' and '-'.
+# Returns: 0; 2 on a bad prefix.
+guards_log_untrusted() {
+  local prefix="${1:-}" token="" f
+  local files=()
+  if [[ ! "$prefix" =~ ^[A-Za-z0-9][A-Za-z0-9\ ._-]*$ ]]; then
+    _guards_err "guards_log_untrusted: bad prefix '$(guards_clean "$prefix")'"; return 2
+  fi
+  shift
+  for f in "$@"; do
+    if [[ -f "$f" && -r "$f" && -s "$f" ]]; then files+=("$f"); fi
+  done
+  [[ ${#files[@]} -gt 0 ]] || return 0
+  if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+    token="$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')" || token=""
+    [[ "$token" =~ ^[0-9a-f]{32}$ ]] || token="guards$$x$RANDOM$RANDOM$RANDOM$RANDOM"
+    printf '::stop-commands::%s\n' "$token" >&2
+  fi
+  # awk, not sed: it ends the last line with a newline when the log does not,
+  # so neither the next file nor the caller's next line is glued to
+  # untrusted text.
+  for f in "${files[@]}"; do
+    tr '\r' '\n' < "$f" 2>/dev/null \
+      | LC_ALL=C awk -v p="$prefix: " '{ gsub(/##\[/, "##?"); print p $0 }'
+  done >&2 || true
+  [[ -z "$token" ]] || printf '\n::%s::\n' "$token" >&2
+  return 0
+}
+
 # Usage: guards_pass <id>; records a pass unless the rule already failed.
 # Returns: 0; 2 when the rule is unknown.
 guards_pass() {
@@ -260,7 +317,8 @@ guards_pass() {
 # Usage: guards_fail <id> <message> [file] [line]; records and reports a
 # failure at the rule's level. An off rule prints nothing and is not a failure.
 # Output: GITHUB_ACTIONS=true: '::error file=F,line=L,title=id::message' or
-# '::warning ...'; otherwise 'ERROR [id] F:L: message' or 'WARN ...'. stdout.
+# '::warning ...'; otherwise 'ERROR [id] F:L: message' or 'WARN ...' on one
+# line, with control characters as '?' and '##[' as '##?'. stdout.
 # Returns: 0; 2 when the rule is unknown or a level setting is invalid.
 guards_fail() {
   local id="${1:-}" msg="${2:-}" file="${3:-}" line="${4:-}" i level props cmd where
@@ -276,6 +334,13 @@ guards_fail() {
     props="${props:+$props,}title=$(_guards_gh_escape "$id" p)"
     echo "::$cmd $props::$(_guards_gh_escape "$msg")"
   else
+    # One line whatever the values hold: a file name with a newline must not
+    # start a line of its own, and '##[' is a workflow command anywhere in a
+    # line. A runner also sees this branch from inside a container that was
+    # not handed GITHUB_ACTIONS.
+    msg="${msg//[[:cntrl:]]/?}"; msg="${msg//##\[/##?}"
+    file="${file//[[:cntrl:]]/?}"; file="${file//##\[/##?}"
+    line="${line//[[:cntrl:]]/?}"; line="${line//##\[/##?}"
     where=""
     [[ -n "$file" ]] && where="$file${line:+:$line}: "
     if [[ "$level" == "warn" ]]; then
