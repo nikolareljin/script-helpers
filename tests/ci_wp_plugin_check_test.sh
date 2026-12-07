@@ -231,19 +231,20 @@ case "\$*" in
 esac
 EOF
 chmod +x "$h/bin/docker"
-hostile_run() {   # [extra args...] -> sets out, rc
+extra=()
+hostile_run() {   # reads the extra array -> sets out, rc
   out="$(PATH="$h/bin:$PATH" bash "$SCRIPT" \
     --compose-file "$h/compose.yml" --plugin-slug "p/p.php" \
     --plugin-src "$h/proj" --out-dir "$h/out" --db-wait-seconds 1 \
-    --meta-check-script /tmp/meta.php --fail-on-findings true "$@" 2>&1)"; rc=$?
+    --meta-check-script /tmp/meta.php --fail-on-findings true ${extra[@]+"${extra[@]}"} 2>&1)"; rc=$?
 }
 
 # A report whose FILE header is a hostile name and whose section is not a
 # list: the parse error quotes the name.
 printf 'FILE: ##[error]f.php\n{"not":"a list"}\n' > "$h/report"
 export STUB_REPORT="$h/report"
-GITHUB_ACTIONS=true hostile_run --php-lint-command "bash '$hostile'" --phpcs-warning-command "HOSTILE_RC=1 bash '$hostile'" \
-  --phpunit-command "bash '$hostile'"
+extra=(--php-lint-command "bash '$hostile'" --phpcs-warning-command "HOSTILE_RC=1 bash '$hostile'" --phpunit-command "bash '$hostile'")
+GITHUB_ACTIONS=true hostile_run
 [[ $rc -eq 5 ]] && note "ok: hostile run, CI: an unreadable report exits 5" || error "hostile run, CI: exit $rc, want 5:"$'\n'"$out"
 for prefix in php-lint phpcs phpunit compose wp; do
   expect_line "^$prefix: ::error::pwned\$" "hostile run, CI: $prefix output has the prefix"
@@ -265,18 +266,19 @@ if [[ "$(cat "$h/out/meta-check.json")" == '{"checks":{}}' ]]; then
 else
   error "meta-check.json is not what wp printed: $(cat "$h/out/meta-check.json" 2>&1)"
 fi
-out="$(PATH="$h/bin:$PATH" env -u GITHUB_ACTIONS bash "$SCRIPT" \
-  --compose-file "$h/compose.yml" --plugin-slug "p/p.php" \
-  --plugin-src "$h/proj" --out-dir "$h/out" --db-wait-seconds 1 \
-  --meta-check-script /tmp/meta.php --fail-on-findings true \
-  --php-lint-command "bash '$hostile'" --phpunit-command "bash '$hostile'" 2>&1)"; rc=$?
+extra=(--php-lint-command "bash '$hostile'" --phpunit-command "bash '$hostile'")
+# In a subshell, so GITHUB_ACTIONS of the CI running this test stays set after.
+( unset GITHUB_ACTIONS; hostile_run; printf '%s\n' "$out" > "$h/plain.out" )
+out="$(cat "$h/plain.out")"
 got="$(commands)"
 [[ "$got" == "BLOCKS: 0" ]] && note "ok: hostile run, no GITHUB_ACTIONS: no line is a command" \
   || error "hostile run, no GITHUB_ACTIONS: want [BLOCKS: 0], got [$got] from:"$'\n'"$out"
 expect_line '^wp: ##\?error\]x$' "hostile run: ##[ is broken"
 
 # Exit codes survive the filter: a failing lint command, findings, a clean run.
-GITHUB_ACTIONS=true hostile_run --php-lint-command "HOSTILE_RC=6 bash '$hostile'"
+extra=(--php-lint-command "HOSTILE_RC=6 bash '$hostile'")
+GITHUB_ACTIONS=true hostile_run
+extra=()
 [[ $rc -eq 6 ]] && note "ok: a failing lint command exits with its own code 6" || error "failing lint: exit $rc, want 6:"$'\n'"$out"
 printf 'FILE: a.php\n[{"line":1,"type":"ERROR","code":"X","message":"::error::m"}]\n' > "$h/report"
 GITHUB_ACTIONS=true hostile_run

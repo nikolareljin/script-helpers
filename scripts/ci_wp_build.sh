@@ -198,7 +198,9 @@ log_info "Building $(shown "$slug") $(shown "$version")"
 # ---------------------------------------------------------------------------
 # The step's output is printed live through guards_run_untrusted, not
 # captured and replayed: an install that hangs shows where it stopped.
-host_step() { cd "$abs_workdir" && eval "$1"; }   # <command>; runs in a subshell
+host_step() {   # runs run_step's $command
+  ( cd "$abs_workdir" && eval "$command" )
+}
 
 run_step() {   # <label> <log-prefix> <image-or-empty> <command>
   local label="$1" prefix="$2" image="$3" command="$4"
@@ -207,7 +209,7 @@ run_step() {   # <label> <log-prefix> <image-or-empty> <command>
   local rc=0
   if [[ -z "$image" ]]; then
     log_info "${label} (host): ${command}"
-    guards_run_untrusted "$prefix" host_step "$command" || rc=$?
+    guards_run_untrusted "$prefix" host_step || rc=$?
     step_failed "$label" "$command" "$rc"
     return 0
   fi
