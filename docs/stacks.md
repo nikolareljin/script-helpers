@@ -129,7 +129,10 @@ scripts/ci_wp_make_pot.sh --slug my-plugin --name "My Plugin" \
 - wp-cli runs from `wp` on `PATH`, else in docker with
   `CI_DEFAULT_WP_CLI_IMAGE` from `lib/ci_defaults.sh` (`--image` overrides),
   as the host user with the source mounted read-only. `--runner wp|docker`
-  picks one.
+  picks one. wp runs from an empty directory with an empty `WP_CLI_CONFIG_PATH`,
+  so a `wp-cli.yml` in the plugin (and its `require:` PHP) is never loaded.
+  For a `block.json`, `make-pot` downloads `block-i18n.json` from
+  WordPress trunk, so the run needs network access.
 - Default output: `<dir>/languages/<slug>.pot`; `--pot` sets it.
 - In GitHub Actions the step outputs `changed=true|false` and `strings=<N>`
   are set, and failures are annotations.

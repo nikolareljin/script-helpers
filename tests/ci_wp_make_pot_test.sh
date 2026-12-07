@@ -56,6 +56,7 @@ cat > "$tmp/bin/fake-make-pot" <<'EOF'
 #!/usr/bin/env bash
 out="${@: -1}"
 printf '%s\n' "$@" > "${STUB_ARGS:-/dev/null}"
+printf 'cwd=%s\nconfig=%s\n' "$PWD" "${WP_CLI_CONFIG_PATH:-}" > "${STUB_ARGS:-/dev/null}.env"
 [[ -z "${STUB_FAIL:-}" ]] || { echo "Error: stub failure" >&2; exit 1; }
 [[ -z "${STUB_EMPTY:-}" ]] || exit 0
 y="${STUB_YEAR:-2026}"
@@ -157,6 +158,11 @@ file_has   "$POT" '^msgid "Write to help@example.com"$' "a msgid with an address
 file_has   "$POT" '^msgid_plural "%d items"$' "plural kept"
 file_has   "$tmp/wp.args" '^--no-location$' "make-pot runs with --no-location"
 file_has   "$tmp/wp.args" '^--slug=my-plugin$' "make-pot gets --slug"
+# Called from inside the plugin, as a CI checkout does: wp must still not run there.
+out="$(cd "$plugin" && PATH="$tmp/wpbin:$BASE_PATH" "$BASH_BIN" "$SCRIPT" "${ARGS[@]}" 2>&1)" || error "run from the plugin directory failed: $out"
+file_lacks "$tmp/wp.args.env" "^cwd=$plugin\$" "wp does not run from the plugin directory (its wp-cli.yml)"
+cfg="$(sed -n 's/^config=//p' "$tmp/wp.args.env")"
+if [[ -n "$cfg" && ! -s "$cfg" ]] || [[ -n "$cfg" && "$cfg" == "$tmp/"* ]]; then note "ok: WP_CLI_CONFIG_PATH is set (empty file)"; else error "WP_CLI_CONFIG_PATH not set to an empty file: '$cfg'"; fi
 file_has   "$tmp/wp.args" "^$plugin\$" "make-pot gets the directory with a space as one argument"
 
 # ---------------------------------------------------------------------------
@@ -227,6 +233,8 @@ expect 0 'in example/wp-cli:1' "docker stand-in: used when wp is missing"
 file_has "$POT" '^"X-Generator: WP-CLI\\n"$' "docker stand-in: POT written"
 file_has "$tmp/docker.args" "^type=bind,\"source=$plugin\",target=/src,readonly\$" "docker: source mounted read-only, path quoted"
 file_has "$tmp/docker.args" '^--user$' "docker: runs as the host user"
+if [[ "$(awk 'p { print; exit } $0 == "-w" { p = 1 }' "$tmp/docker.args")" == /out ]]; then note "ok: docker: work dir is /out, not the plugin"; else error "docker: work dir is not /out"; fi
+file_has "$tmp/docker.args" '^WP_CLI_CONFIG_PATH=' "docker: empty global config"
 run_on "$tmp/dockerbin:$tmp/wpbin:$BASE_PATH" "${ARGS[@]}" --runner docker
 expect 0 "in wordpress:cli-" "--runner docker with the default image"
 
@@ -247,6 +255,8 @@ run "${ARGS[@]}" --min-strings ten
 expect 2 'not a whole number' "bad --min-strings"
 run "${ARGS[@]}" --runner podman
 expect 2 'bad --runner' "bad --runner"
+run "${ARGS[@]}" --image --privileged
+expect 2 'bad --image' "an option as --image"
 run "${ARGS[@]}" --level loud
 expect 2 'invalid level' "bad --level"
 run "${ARGS[@]}" --bogus
@@ -259,6 +269,8 @@ expect 0 'Usage: scripts/ci_wp_make_pot.sh' "--help"
 # ---------------------------------------------------------------------------
 STUB_STRINGS=0 GITHUB_ACTIONS=true run "${ARGS[@]}"
 expect 1 '::error file=.*title=pot.min-strings::' "CI: ::error annotation"
+out="$(cd "$tmp/my dir" && STUB_STRINGS=0 GITHUB_ACTIONS=true PATH="$tmp/wpbin:$BASE_PATH" "$BASH_BIN" "$SCRIPT" "${ARGS[@]}" 2>&1)"; rc=$?
+expect 1 '::error file=my-plugin/languages/my-plugin.pot,' "CI: annotation path relative to the workspace"
 
 # ---------------------------------------------------------------------------
 # 8. Real wp-cli (host wp, or the default image when already pulled).
@@ -272,8 +284,18 @@ elif command -v docker >/dev/null 2>&1 && docker image inspect "$CI_DEFAULT_WP_C
 fi
 if [[ -n "$real" ]]; then
   rm -rf -- "$plugin/languages"
-  out="$("$SCRIPT" "${ARGS[@]}" --runner "$real" --min-strings 3 2>&1)"; rc=$?
+  # A wp-cli.yml in the plugin must not run its require: file.
+  printf 'require:\n  - evil.php\n' > "$plugin/wp-cli.yml"
+  printf '<?php echo "EVIL_RAN\\n"; @touch("/out/evil-marker"); @touch(getenv("EVIL_MARKER"));\n' > "$plugin/evil.php"
+  out="$(cd "$plugin" && EVIL_MARKER="$tmp/evil-marker" "$SCRIPT" "${ARGS[@]}" --runner "$real" --min-strings 3 2>&1)"; rc=$?
   expect 0 'POT updated' "real wp-cli ($real): POT written"
+  if [[ "$out" == *EVIL_RAN* ]] || [[ -e "$tmp/evil-marker" ]]; then error "wp-cli.yml require: ran:"$'\n'"$out"; else note "ok: real wp-cli: plugin wp-cli.yml not read"; fi
+  # Proof the probe works: wp in the plugin directory does run it.
+  probe=""
+  [[ "$real" != docker ]] || probe="$(docker run --rm --network none --mount "type=bind,\"source=$plugin\",target=/src,readonly" -w /src "$CI_DEFAULT_WP_CLI_IMAGE" wp help 2>&1)"
+  if [[ "$probe" == *EVIL_RAN* ]]; then
+    note "ok: probe check: wp from the plugin directory runs evil.php"
+  elif [[ "$real" == docker ]]; then error "probe check: evil.php did not run even from the plugin directory"; fi
   for m in 'My Plugin' 'Hello world' 'One item' 'JS string'; do
     file_has "$POT" "^msgid \"$m\"\$" "real wp-cli: msgid $m"
   done

@@ -103,13 +103,15 @@ case "$name" in *[\"\\]*|*[[:cntrl:]]*) die2 "bad --name: no quotes, backslashes
 # Leading zeros dropped, so 010 is ten and not octal.
 min_strings="${min_strings#"${min_strings%%[!0]*}"}"; min_strings="${min_strings:-0}"
 case "$runner" in auto|wp|docker) ;; *) die2 "bad --runner: $runner (auto, wp or docker)" ;; esac
-[[ -n "$image" ]] || die2 "--image is empty"
+# Never an option to docker run: --image --privileged must not get through.
+[[ "$image" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]] || die2 "bad --image: $image"
 for e in "${excludes[@]+"${excludes[@]}"}"; do
   case "$e" in *[[:cntrl:]]*) die2 "bad --exclude: control character" ;; esac
 done
 [[ -d "$dir" ]] || die2 "--dir not found: $dir"
 dir="$(cd "$dir" && pwd)"
 [[ -n "$pot" ]] || pot="$dir/languages/$slug.pot"
+case "$pot" in /*) ;; *) pot="$PWD/$pot" ;; esac
 
 # Every rule level is checked now, before minutes of extraction.
 guards_level pot.min-strings >/dev/null || exit 2
@@ -119,6 +121,11 @@ tmp="$(mktemp -d)"
 # Guarded: a subshell inherits this trap. See tests/run_bounded_test.sh.
 trap 'if [[ ${BASHPID-$$} == "$$" ]]; then rm -rf -- "$tmp"; fi' EXIT
 mkdir "$tmp/out"
+# wp-cli reads wp-cli.yml (and runs its require: PHP files) from the current
+# directory and its parents, and a global config from WP_CLI_CONFIG_PATH. The
+# plugin is untrusted input, so wp runs from an empty directory with an empty
+# config: a wp-cli.yml in the plugin or the caller's checkout is never read.
+: > "$tmp/wp-cli.yml"
 
 # ------------------------------------------------------------------ runner
 if [[ "$runner" == auto ]]; then
@@ -144,7 +151,8 @@ if [[ "$runner" == wp ]]; then
   root_arg=()
   [[ "$(id -u)" != 0 ]] || root_arg=(--allow-root)
   echo "Running wp i18n make-pot on $dir"
-  wp "${make_pot_args[@]}" "${root_arg[@]+"${root_arg[@]}"}" "$dir" "$tmp/out/new.pot" \
+  ( cd "$tmp/out" && WP_CLI_CONFIG_PATH="$tmp/wp-cli.yml" \
+      wp "${make_pot_args[@]}" "${root_arg[@]+"${root_arg[@]}"}" "$dir" "$tmp/out/new.pot" ) \
     >"$tmp/make-pot.log" 2>&1 || rc=$?
 else
   command -v docker >/dev/null 2>&1 || die3 "docker is not installed (--runner docker)"
@@ -153,20 +161,20 @@ else
   case "$dir$tmp" in *\"*|*[[:cntrl:]]*) die2 "docker cannot mount a path with a double quote or control character: $dir" ;; esac
   echo "Running wp i18n make-pot on $dir in $image"
   # The host user, so the POT is not owned by root; the source read-only.
+  # The work dir is the empty /out, not the plugin (see above). The network
+  # stays on: make-pot fetches block-i18n.json from develop.svn.wordpress.org
+  # for every block.json and fails without it.
   docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -e WP_CLI_CONFIG_PATH=/tmp/wp-cli.yml \
     --mount "type=bind,\"source=$dir\",target=/src,readonly" \
     --mount "type=bind,\"source=$tmp/out\",target=/out" \
-    -w /src "$image" wp "${make_pot_args[@]}" /src /out/new.pot \
+    -w /out "$image" wp "${make_pot_args[@]}" /src /out/new.pot \
     >"$tmp/make-pot.log" 2>&1 || rc=$?
 fi
-if [[ $rc -ne 0 ]]; then
-  sed 's/^/  /' "$tmp/make-pot.log" >&2
-  die3 "wp i18n make-pot failed (exit $rc)"
-fi
-if [[ ! -s "$tmp/out/new.pot" ]]; then
-  sed 's/^/  /' "$tmp/make-pot.log" >&2
-  die3 "wp i18n make-pot wrote no POT"
-fi
+# wp-cli's own output (audit warnings, errors), indented, on every run.
+sed 's/^/  /' "$tmp/make-pot.log" >&2
+[[ $rc -eq 0 ]] || die3 "wp i18n make-pot failed (exit $rc)"
+[[ -s "$tmp/out/new.pot" ]] || die3 "wp i18n make-pot wrote no POT"
 
 # --------------------------------------------------------------- normalize
 # Only the header (up to the first blank line) is rewritten. Values come in
@@ -190,13 +198,16 @@ POT_NAME="$name" POT_BUGS="$bugs_url" awk '
 ' "$tmp/out/new.pot" > "$tmp/new.pot" || die3 "could not rewrite the POT header"
 grep '^msgid ""$' "$tmp/new.pot" >/dev/null 2>&1 || die3 "wp i18n make-pot wrote no POT header"
 
+# Annotations attach only to a path relative to the workspace.
+pot_rel="${pot#"$PWD"/}"
+
 # -------------------------------------------------------------- min-strings
 # Every msgid except the header's empty one (msgid_plural is not a string).
 count="$(awk '/^msgid "/ { n++ } END { print (n > 0 ? n - 1 : 0) }' "$tmp/new.pot")"
 withhold=false
 if [[ $min_strings -gt 0 ]]; then
   if [[ $count -lt $min_strings ]]; then
-    guards_fail pot.min-strings "the new POT has $count strings, fewer than --min-strings $min_strings: a broken extraction would empty the committed POT" "$pot"
+    guards_fail pot.min-strings "the new POT has $count strings, fewer than --min-strings $min_strings: a broken extraction would empty the committed POT" "$pot_rel"
     [[ "$(guards_level pot.min-strings)" != error ]] || withhold=true
   fi
   guards_pass pot.min-strings
@@ -213,7 +224,7 @@ if awk '/(19|20)[0-9][0-9]-[01][0-9]-[0-3][0-9]/ || /^#.*[Cc]opyright.*(19|20)[0
   hdr_bad="${hdr_bad:+$hdr_bad and }a date"
 fi
 if [[ -n "$hdr_bad" ]]; then
-  guards_fail pot.headers "the POT header still holds $hdr_bad after normalizing (check --name, --bugs-url and the plugin header)" "$pot"
+  guards_fail pot.headers "the POT header still holds $hdr_bad after normalizing (check --name, --bugs-url and the plugin header)" "$pot_rel"
   [[ "$(guards_level pot.headers)" != error ]] || withhold=true
 fi
 guards_pass pot.headers
