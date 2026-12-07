@@ -644,7 +644,13 @@ else
 fi
 expect_commands "BLOCKS: 6" "noisy find, rsync, zip and du, CI: six closed blocks, no command outside them"
 expect_line 'Staged 3 file\(s\) in ' "noisy find: its stdout is still counted"
-expect_line 'Wrote .*h6-1\.2\.3\.zip \([0-9.]+[A-Za-z]*\)$' "noisy du: its stdout is still the size"
+# The size as the script cuts it from the real du, whatever its format here.
+want_size="$(du -h "$tmp/oh6/h6-1.2.3.zip")"; want_size="${want_size%%[[:space:]]*}"
+if grep -F -- "h6-1.2.3.zip (${want_size})" <<<"$out" >/dev/null; then
+  note "ok: noisy du: its stdout is still the size (${want_size})"
+else
+  error "noisy du: no 'h6-1.2.3.zip (${want_size})' in: $out"
+fi
 out="$(PATH="$tmp/hbin-noisy:$PATH" env -u GITHUB_ACTIONS bash "$SCRIPT" --workdir "$tmp/h6" --out-dir "$tmp/oh6" --composer-command '' 2>&1)"
 expect_commands "BLOCKS: 0" "noisy find, rsync, zip and du, no GITHUB_ACTIONS: no line is a command"
 
@@ -669,14 +675,15 @@ fi
 
 # Symlink names and targets, in the refusal.
 make_plugin "$tmp/h5"
-ln -s /etc/hostname "$tmp/h5/##[error]y"
-ln -s /etc/hostname "$tmp/h5/a"$'\n'"::error::pwned"
+# $tmp/outside-secret.txt is the file outside the plugin from section 3.
+ln -s "$tmp/outside-secret.txt" "$tmp/h5/##[error]y"
+ln -s "$tmp/outside-secret.txt" "$tmp/h5/a"$'\n'"::error::pwned"
 ln -s '/nonexistent/##[error]t' "$tmp/h5/dangling"
 ln -s '/nonexistent/\n\x3a\x3aerror\x3a\x3aescaped' "$tmp/h5/escaped"
 out="$(GITHUB_ACTIONS=true bash "$SCRIPT" --workdir "$tmp/h5" --out-dir "$tmp/oh5" --composer-command '' 2>&1)"; rc=$?
 [[ $rc -eq 1 ]] && note "ok: hostile symlinks are refused with exit 1" || error "hostile symlinks: exit $rc, want 1: $out"
-expect_line '^  ##\?error\]y -> /etc/hostname \(outside the plugin' "symlink name: ##[ is broken"
-expect_line '^  a\?:\?error:\?pwned -> /etc/hostname' "symlink name: a newline is ? and :: is broken"
+expect_line '^  ##\?error\]y -> .*/outside-secret\.txt \(outside the plugin' "symlink name: ##[ is broken"
+expect_line '^  a\?:\?error:\?pwned -> .*/outside-secret\.txt \(outside the plugin' "symlink name: a newline is ? and :: is broken"
 expect_line '^  dangling -> /nonexistent/##\?error\]t \(points at nothing' "symlink target: ##[ is broken"
 expect_line '^  escaped -> /nonexistent/\\n\\x3a\\x3aerror\\x3a\\x3aescaped' "symlink target: echo -e escapes stay text"
 expect_commands "BLOCKS: 0" "symlink names and targets: no line is a command"
