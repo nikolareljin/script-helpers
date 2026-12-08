@@ -23,10 +23,14 @@ error() {
   failures=$((failures+1))
 }
 
+# shellcheck source=/dev/null
+source ./helpers.sh
+shlib_import safe_rm || { error "cannot import safe_rm"; exit 1; }
+
 BASH_BIN="$(command -v bash)"
 tmp="$(mktemp -d)"
 # Guarded: a subshell inherits this trap. See tests/run_bounded_test.sh.
-trap 'if [[ ${BASHPID-$$} == "$$" ]]; then rm -rf -- "$tmp"; fi' EXIT
+trap 'if [[ ${BASHPID-$$} == "$$" ]]; then safe_rm_rf "$tmp"; fi' EXIT
 unset CI GITHUB_ACTIONS GITHUB_STEP_SUMMARY GITHUB_OUTPUT GITHUB_WORKSPACE WP_GUARDS_LEVEL WP_GUARDS_RULE_LEVELS
 mkdir "$tmp/stub" "$tmp/cwd"
 # Colons, not spaces: scripts/local_test_bash32.sh reads a tool name followed
