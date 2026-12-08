@@ -20,7 +20,7 @@
 #   --db-name <name>              Database name (default: wordpress_test).
 #   --db-user <user>              Database user (default: wordpress).
 #   --db-password <password>      Database password (default: wordpress).
-#                                 The value may start with '-'.
+#                                 A password may start with '-'.
 #   --db-image <image>            Start this database in Docker and stop it afterwards. Empty means
 #                                 the database already exists (default: empty).
 #   --db-wait-seconds <seconds>   Max seconds to wait for a started database (default: 60).

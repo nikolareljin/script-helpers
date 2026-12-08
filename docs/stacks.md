@@ -50,19 +50,23 @@ same way:
 - `-h` or `--help` prints the help and exits 0 only as the first argument.
   Anywhere else it is exit 2, so a check never ends with exit 0 because of a
   stray `--help`.
-- The value of an option does not start with `-`. `--main-file --help` and
-  `--slug --dir .` are exit 2 with `--main-file needs a value, and '--help'
-  starts with '-'`; they are not a file named `--help` or a slug named
-  `--dir`. An empty value (`--readme ""`) is a value.
-- Passwords and free text may start with `-`: `--db-password`,
-  `--admin-password`, `--site-title` (`ci_wp_plugin_check.sh`, the first also
-  `ci_wp_phpunit.sh`) and `--name` (`ci_wp_make_pot.sh`). For a rule levels
-  file with such a name, write `--config=-name.yml`.
+- The value of an option does not start with `-`. `--main-file --help` is
+  exit 2, not a file named `--help`, and `--slug --dir .` is exit 2, not a
+  slug named `--dir`. An empty value (`--readme ""`) is a value. The message:
+
+    ```text
+    ci_wp_release_gate.sh: --main-file needs a value, and '--help' starts with '-'
+    ```
+
+- A password may start with `-`: `--db-password` (`ci_wp_phpunit.sh`,
+  `ci_wp_plugin_check.sh`) and `--admin-password` (`ci_wp_plugin_check.sh`)
+  take any value. For a rule levels file with such a name, write
+  `--config=-name.yml`.
 
 With the plugin in a subdirectory of the repository, `ci_wp_release_gate.sh`,
-`ci_wp_plugin_meta_check.sh`, `ci_wp_make_pot.sh` and `ci_wp_verify_dist.sh
---dir` name a failing file by its path from the repository root, so a GitHub
-annotation attaches to the file:
+`ci_wp_plugin_meta_check.sh`, `ci_wp_make_pot.sh` and `ci_wp_verify_dist.sh`
+(with `--dir`) name a failing file by its path from the repository root, so a
+GitHub annotation attaches to the file:
 
 ```text
 ::error file=plugins/my-plugin/readme.txt,line=5,title=release.version::Stable tag: is '1.2.3', release is '1.2.4'
@@ -77,9 +81,10 @@ annotation attaches to the file:
 A plugin that is the root, or outside every root, is named by the path in the
 plugin (`readme.txt`), in annotations and in plain text alike. `--repo-root`
 is for a checkout that is not `GITHUB_WORKSPACE`, such as `actions/checkout`
-with `path:`. A path that leaves the plugin is resolved: `--changelog
-../CHANGELOG.md` under `plugins/my-plugin` is `plugins/CHANGELOG.md`. With
-`--zip`, `ci_wp_verify_dist.sh` names the path in the zip.
+with `path:`. A path that leaves the plugin is resolved: with
+`--changelog ../CHANGELOG.md` under `plugins/my-plugin` the file is
+`plugins/CHANGELOG.md`. With `--zip`, `ci_wp_verify_dist.sh` names the path in
+the zip.
 
 ### Build the package: `ci_wp_build.sh`
 

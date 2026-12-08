@@ -5,7 +5,6 @@
 # PARAMETERS:
 #   --slug <slug>             Plugin slug and text domain.
 #   --name <name>             Product name, used for Project-Id-Version.
-#                             The value may start with '-'.
 #   --bugs-url <url>          http(s) URL for Report-Msgid-Bugs-To.
 #   --dir <path>              Plugin source directory (default: the current directory).
 #   --pot <path>              POT to write (default: <dir>/languages/<slug>.pot). Must
@@ -91,7 +90,7 @@ excludes=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --slug) guards_require_value "$@" || exit 2; slug="$2"; shift 2 ;;
-    --name) require_value "$@" || exit 2; name="$2"; shift 2 ;;
+    --name) guards_require_value "$@" || exit 2; name="$2"; shift 2 ;;
     --bugs-url) guards_require_value "$@" || exit 2; bugs_url="$2"; shift 2 ;;
     --dir) guards_require_value "$@" || exit 2; dir="$2"; shift 2 ;;
     --pot) guards_require_value "$@" || exit 2; pot="$2"; shift 2 ;;

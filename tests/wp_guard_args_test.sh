@@ -42,10 +42,9 @@ STUB_PATH="$tmp/stub:$PATH"
 # An empty directory: no .wp-guards.yml of the caller is read.
 cd "$tmp/cwd" || exit 1
 
-# Options whose value is a password or free text and may start with '-'.
+# Options whose value is a password, which may start with '-'.
 FREE="ci_wp_phpunit.sh:--db-password ci_wp_plugin_check.sh:--db-password
-ci_wp_plugin_check.sh:--admin-password ci_wp_plugin_check.sh:--site-title
-ci_wp_make_pot.sh:--name"
+ci_wp_plugin_check.sh:--admin-password"
 is_free() { case " $(printf '%s' "$FREE" | tr '\n' ' ') " in *" $1:$2 "*) return 0 ;; esac; return 1; }
 
 run() { out="$(PATH="$STUB_PATH" "$BASH_BIN" "$script" "$@" 2>&1)"; rc=$?; }
@@ -126,13 +125,13 @@ for script in "$ROOT_DIR"/scripts/ci_wp_*.sh "$ROOT_DIR/scripts/wp_version_bump.
   run "$first"
   expect 2 "$first needs a value" "$name: $first as the last argument is exit 2"
 
-  # Only the free-text options use require_value, which lets '-' through.
+  # Only the password options use require_value, which lets '-' through.
   lax="$(grep -c '[^_]require_value "\$@"' "$script" || true)"
   n=0; for o in "${opts[@]}"; do if is_free "$name" "$o"; then n=$((n + 1)); fi; done
   if [[ "$lax" == "$n" ]]; then
-    note "ok: $name: require_value only for the $n free-text option(s)"
+    note "ok: $name: require_value only for the $n password option(s)"
   else
-    error "$name: $lax option(s) use require_value, $n are listed as free text"
+    error "$name: $lax option(s) use require_value, $n are listed as passwords"
   fi
 done
 

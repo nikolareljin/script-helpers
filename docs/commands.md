@@ -1710,7 +1710,6 @@ Generate a WordPress plugin POT with stable headers, so an unchanged tree gives 
 Usage: scripts/ci_wp_make_pot.sh --slug <slug> --name <name> --bugs-url <url> [options]
   --slug <slug>             Plugin slug and text domain.
   --name <name>             Product name, used for Project-Id-Version.
-                            The value may start with '-'.
   --bugs-url <url>          http(s) URL for Report-Msgid-Bugs-To.
   --dir <path>              Plugin source directory (default: the current directory).
   --pot <path>              POT to write (default: <dir>/languages/<slug>.pot). Must
@@ -1777,7 +1776,7 @@ Usage: scripts/ci_wp_phpunit.sh [options]
   --db-name <name>              Database name (default: wordpress_test).
   --db-user <user>              Database user (default: wordpress).
   --db-password <password>      Database password (default: wordpress).
-                                The value may start with '-'.
+                                A password may start with '-'.
   --db-image <image>            Start this database in Docker and stop it afterwards. Empty means
                                 the database already exists (default: empty).
   --db-wait-seconds <seconds>   Max seconds to wait for a started database (default: 60).
@@ -1830,7 +1829,7 @@ Usage: scripts/ci_wp_plugin_check.sh [options]
   --db-name <name>                         Database name (default: wordpress).
   --db-user <user>                         Database user (default: wordpress).
   --db-password <password>                 Database password (default: wordpress).
-                                           The value may start with '-'.
+                                           A password may start with '-'.
   --host-port <port>                       WordPress host port (default: 8080).
   --out-dir <path>                         Directory for output artifacts (default: test/tmp).
   --exclude-directories <list>             Comma-separated directories `wp plugin check` skips.
@@ -1840,10 +1839,9 @@ Usage: scripts/ci_wp_plugin_check.sh [options]
   --activate-network <true|false>          Activate plugin network-wide (default: true).
   --admin-user <user>                      WordPress admin username (default: admin).
   --admin-password <password>              WordPress admin password (default: admin).
-                                           The value may start with '-'.
+                                           A password may start with '-'.
   --admin-email <email>                    WordPress admin email (default: admin@example.com).
   --site-title <title>                     WordPress site title (default: WP Test Site).
-                                           The value may start with '-'.
   --meta-check-script <path>               Optional container-visible WP eval-file script for meta checks.
   --php-lint-command <command>             Standalone PHP lint command.
   --phpcs-warning-command <command>        Standalone PHPCS warning command.

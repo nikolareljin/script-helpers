@@ -13,7 +13,7 @@
 #   --db-name <name>                         Database name (default: wordpress).
 #   --db-user <user>                         Database user (default: wordpress).
 #   --db-password <password>                 Database password (default: wordpress).
-#                                            The value may start with '-'.
+#                                            A password may start with '-'.
 #   --host-port <port>                       WordPress host port (default: 8080).
 #   --out-dir <path>                         Directory for output artifacts (default: test/tmp).
 #   --exclude-directories <list>             Comma-separated directories `wp plugin check` skips.
@@ -23,10 +23,9 @@
 #   --activate-network <true|false>          Activate plugin network-wide (default: true).
 #   --admin-user <user>                      WordPress admin username (default: admin).
 #   --admin-password <password>              WordPress admin password (default: admin).
-#                                            The value may start with '-'.
+#                                            A password may start with '-'.
 #   --admin-email <email>                    WordPress admin email (default: admin@example.com).
 #   --site-title <title>                     WordPress site title (default: WP Test Site).
-#                                            The value may start with '-'.
 #   --meta-check-script <path>               Optional container-visible WP eval-file script for meta checks.
 #   --php-lint-command <command>             Standalone PHP lint command.
 #   --phpcs-warning-command <command>        Standalone PHPCS warning command.
@@ -133,7 +132,7 @@ while [[ $# -gt 0 ]]; do
     --admin-user) guards_require_value "$@" || exit 2; admin_user="$2"; shift 2 ;;
     --admin-password) require_value "$@" || exit 2; admin_password="$2"; shift 2 ;;
     --admin-email) guards_require_value "$@" || exit 2; admin_email="$2"; shift 2 ;;
-    --site-title) require_value "$@" || exit 2; site_title="$2"; shift 2 ;;
+    --site-title) guards_require_value "$@" || exit 2; site_title="$2"; shift 2 ;;
     --meta-check-script) guards_require_value "$@" || exit 2; meta_check_script="$2"; shift 2 ;;
     --php-lint-command) guards_require_value "$@" || exit 2; php_lint_command="$2"; shift 2 ;;
     --phpcs-warning-command) guards_require_value "$@" || exit 2; phpcs_warning_command="$2"; shift 2 ;;

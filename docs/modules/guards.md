@@ -60,7 +60,7 @@ Functions
   - Returns: 0; 2 on a missing value, a malformed pair, an invalid level or a `--config FILE` that starts with `-` (`--config=FILE` takes any name).
 
 - guards_require_value "$@"
-  - Purpose: Inside an option loop, with `$1` the option: check that a value follows and that it does not start with `-`, so `--main-file --help` is a missing value and not a file named `--help`. An empty value passes. For a password or free text use `require_value` from [help](help.md), which checks only that a value follows.
+  - Purpose: Inside an option loop, with `$1` the option: check that a value follows and that it does not start with `-`, so `--main-file --help` is a missing value and not a file named `--help`. An empty value passes. For a password use `require_value` from [help](help.md), which checks only that a value follows.
   - Output (stderr): `<script>: <option> needs a value`, with the refused value printed through `guards_clean`.
   - Returns: 0; 2 when the option is the last argument or the value starts with `-`.
 

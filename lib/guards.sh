@@ -161,7 +161,7 @@ guards_parse_args() {
 # Checks that the option in $1 has a value after it, and that the value does
 # not start with '-': `--main-file --help` and `--slug --dir x` are a missing
 # value, not a file named --help or a slug named --dir. An empty value passes.
-# For an option whose value may start with '-' (a password, free text) call
+# For an option whose value may start with '-' (a password) call
 # require_value (lib/help.sh), which checks only that a value follows.
 # Returns: 0; 2 when $1 is the last argument or the value starts with '-'.
 # Output: stderr "<script>: <option> needs a value" on 2, with the refused
@@ -200,11 +200,12 @@ _guards_under() {
   return 1
 }
 
-# Usage: guards_file_prefix <dir> [fallback-root...]; prints the path of <dir> (the plugin
-# directory) relative to the repository root, without a final '/': nothing
-# when <dir> is the root. A guard puts it before the plugin-relative path it
-# hands to guards_fail, so `file=` in an annotation names the file in the
-# repository: `plugins/my-plugin/readme.txt`, not `readme.txt`.
+# Usage: guards_file_prefix <dir> [fallback-root...]; prints the path of
+# <dir> (the plugin directory) relative to the repository root, without a
+# final '/': nothing when <dir> is the root. A guard puts it before the
+# plugin-relative path it hands to guards_fail, so `file=` in an annotation
+# names the file in the repository: `plugins/my-plugin/readme.txt`, not
+# `readme.txt`.
 # The root is the first of these that holds <dir>: GITHUB_WORKSPACE, then
 # each <fallback-root> (a guard that has always named files from the current
 # directory passes "$PWD"). After guards_set_repo_root it is that directory

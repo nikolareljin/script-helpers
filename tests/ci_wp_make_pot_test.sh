@@ -313,8 +313,10 @@ STUB_STRINGS=0 run "${ARGS[@]}" --repo-root "$tmp/wpbin"
 expect 2 '--repo-root .* does not hold ' "a --repo-root without the plugin is exit 2"
 run "${ARGS[@]}" --help
 expect 2 '--help is read only as the first argument' "--help after other options is exit 2"
-run --slug my-plugin --name -My- --bugs-url https://example.com/issues --dir --help
-expect 2 "--dir needs a value, and '--help' starts with '-'" "--name takes '-My-'; --dir --help is exit 2, not help"
+run --slug my-plugin --name "My Plugin" --bugs-url https://example.com/issues --dir --help
+expect 2 "--dir needs a value, and '--help' starts with '-'" "--dir --help is exit 2, not help"
+run --slug my-plugin --name --help --bugs-url https://example.com/issues
+expect 2 "--name needs a value, and '--help' starts with '-'" "--name --help is exit 2: no POT named --help"
 
 # wp-cli output holds plugin-controlled text: no line of it may start a
 # workflow command, CR included.
