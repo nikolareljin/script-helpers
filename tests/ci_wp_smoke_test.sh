@@ -561,6 +561,9 @@ bad() {          # <pattern> <label> <arguments...>
   expect 2 "$pat" "$label"
   if [[ -e "$tmp/rec/docker.log" ]]; then error "$label: docker was called: $(cat "$tmp/rec/docker.log")"; fi
 }
+# dash_or <value> <pattern>: the message for a bad value. One that starts with
+# '-' is refused as no value, before the option's own check sees it.
+dash_or() { case "$1" in -*) printf '%s' "needs a value, and .* starts with '-'" ;; *) printf '%s' "$2" ;; esac; }
 bad 'unknown option: --bogus' "unknown option" "${ARGS[@]}" --bogus
 bad 'unknown option: --x:\?error:\?y$' "a workflow command in an argument is broken in the message" "${ARGS[@]}" --x::error::y
 bad '--dir not found: /no:\?add-mask:\?where$' "a workflow command in --dir is broken in the message" --dir /no::add-mask::where
@@ -571,7 +574,8 @@ bad '--dir not found' "missing --dir" --dir "$tmp/nowhere"
 bad '--assert not found' "missing --assert" "${ARGS[@]}" --assert "$tmp/nowhere.sh"
 bad '--assert not found' "--assert is a directory" "${ARGS[@]}" --assert "$tmp"
 bad "not a whole number: 'soon'" "bad --wait-seconds" "${ARGS[@]}" --wait-seconds soon
-bad "not a whole number: '-1'" "negative --wait-seconds" "${ARGS[@]}" --wait-seconds -1
+bad "--wait-seconds needs a value, and '-1' starts with '-'" "negative --wait-seconds" "${ARGS[@]}" --wait-seconds -1
+bad "not a whole number: '1.5'" "a fraction as --wait-seconds" "${ARGS[@]}" --wait-seconds 1.5
 bad 'too large' "huge --wait-seconds" "${ARGS[@]}" --wait-seconds 99999999999999999999
 bad 'control character in an argument' "newline in --slug" "${ARGS[@]}" --slug "x"$'\n'"y"
 bad 'control character in an argument' "newline in an image" "${ARGS[@]}" --wp-image "wordpress"$'\n'"    privileged: true"
@@ -588,23 +592,23 @@ expect 0 'Usage: scripts/ci_wp_smoke.sh' "--help"
 for v in --privileged -v/:/host '--volume=/:/host' 'wordpress latest' 'wordpress"' "wordpress'x" 'wordpress#x' \
          'wordpress:{x}' 'wordpress$(id)' 'wordpress`id`' 'wordpress;id' 'wordpress\x' ''; do
   for opt in --wp-image --db-image --cli-image; do
-    bad 'bad image' "$opt '$v' is refused" "${ARGS[@]}" "$opt" "$v"
+    bad "$(dash_or "$v" 'bad image')" "$opt '$v' is refused" "${ARGS[@]}" "$opt" "$v"
   done
 done
 for v in --network -x ../x 'a/b' 'a b' 'a"b' 'a:b' '.hidden' 'a$b' 'a#b'; do
-  bad 'bad slug' "--slug '$v' is refused" "${ARGS[@]}" --slug "$v"
+  bad "$(dash_or "$v" 'bad slug')" "--slug '$v' is refused" "${ARGS[@]}" --slug "$v"
 done
 mkdir -p "$tmp/-rf"
 bad 'bad slug' "a directory name that is no slug needs --slug" --dir "$tmp/-rf"
 for v in --insecure -o/etc/x ../../wp-login.php 'a/../b' '/a' 'a//b' 'a/' 'a b' 'a?x=1' 'a#x' 'a&b' 'a%2e' ''; do
-  bad 'bad --rest-namespace' "--rest-namespace '$v' is refused" "${ARGS[@]}" --rest-namespace "$v"
+  bad "$(dash_or "$v" 'bad --rest-namespace')" "--rest-namespace '$v' is refused" "${ARGS[@]}" --rest-namespace "$v"
 done
 for v in --exec=x -x 'a b' 'a%' 'a,b' "a'b" 'a"b' 'a;b' 'a&b' 'a/b' ''; do
-  bad 'bad --option-prefix' "--option-prefix '$v' is refused" "${ARGS[@]}" --option-prefix "$v"
+  bad "$(dash_or "$v" 'bad --option-prefix')" "--option-prefix '$v' is refused" "${ARGS[@]}" --option-prefix "$v"
 done
 # A good value next to a bad one is still refused.
-bad 'bad --rest-namespace' "the second --rest-namespace is checked too" "${ARGS[@]}" --rest-namespace a/v1 --rest-namespace --insecure
-bad 'bad --option-prefix' "the second --option-prefix is checked too" "${ARGS[@]}" --option-prefix a_ --option-prefix -x
+bad 'bad --rest-namespace' "the second --rest-namespace is checked too" "${ARGS[@]}" --rest-namespace a/v1 --rest-namespace ../x
+bad 'bad --option-prefix' "the second --option-prefix is checked too" "${ARGS[@]}" --option-prefix a_ --option-prefix 'a b'
 
 # A path with a space, '$', '#', ':' and a backslash is one quoted YAML string;
 # '$' is doubled so compose reads no variable.

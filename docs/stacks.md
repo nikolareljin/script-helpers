@@ -39,8 +39,54 @@ as before. `ci_gitleaks_report.sh` runs no tool and prints only its own lines.
 
 ## WordPress
 
-Four scripts cover a plugin: build the package, verify what it ships, run its
-PHPUnit suite, and run WordPress plugin-check against it. They run unchanged in CI and on a laptop.
+Ten scripts cover a plugin: build the package, verify what it ships, check
+its metadata, POT, version and block asset dependencies, run its PHPUnit
+suite, plugin-check and a smoke test, and bump its version. They run
+unchanged in CI and on a laptop.
+
+### Arguments and file paths
+
+Every `ci_wp_*.sh` script and `wp_version_bump.sh` reads its arguments the
+same way:
+
+- `-h` or `--help` prints the help and exits 0 only as the first argument.
+  Anywhere else it is exit 2, so a check never ends with exit 0 because of a
+  stray `--help`.
+- The value of an option does not start with `-`. `--main-file --help` is
+  exit 2, not a file named `--help`, and `--slug --dir .` is exit 2, not a
+  slug named `--dir`. An empty value (`--readme ""`) is a value. The message:
+
+    ```text
+    ci_wp_release_gate.sh: --main-file needs a value, and '--help' starts with '-'
+    ```
+
+- A password may start with `-`: `--db-password` (`ci_wp_phpunit.sh`,
+  `ci_wp_plugin_check.sh`) and `--admin-password` (`ci_wp_plugin_check.sh`)
+  take any value. For a rule levels file with such a name, write
+  `--config=-name.yml`.
+
+With the plugin in a subdirectory of the repository, `ci_wp_release_gate.sh`,
+`ci_wp_plugin_meta_check.sh`, `ci_wp_make_pot.sh` and `ci_wp_verify_dist.sh`
+(with `--dir`) name a failing file by its path from the repository root, so a
+GitHub annotation attaches to the file:
+
+```text
+::error file=plugins/my-plugin/readme.txt,line=5,title=release.version::Stable tag: is '1.2.3', release is '1.2.4'
+```
+
+| Repository root | Used when |
+|---|---|
+| `--repo-root <dir>` | given. The plugin directory must be inside it, else exit 2. |
+| `GITHUB_WORKSPACE` | set, and the plugin directory is inside it (symlinks resolved). |
+| the current directory | `ci_wp_plugin_meta_check.sh` and `ci_wp_make_pot.sh` only, when the plugin directory is inside it. |
+
+A plugin that is the root, or outside every root, is named by the path in the
+plugin (`readme.txt`), in annotations and in plain text alike. `--repo-root`
+is for a checkout that is not `GITHUB_WORKSPACE`, such as `actions/checkout`
+with `path:`. A path that leaves the plugin is resolved: with
+`--changelog ../CHANGELOG.md` under `plugins/my-plugin` the file is
+`plugins/CHANGELOG.md`. With `--zip`, `ci_wp_verify_dist.sh` names the path in
+the zip.
 
 ### Build the package: `ci_wp_build.sh`
 
@@ -175,6 +221,8 @@ scripts/ci_wp_release_gate.sh --ref "$GITHUB_REF" --rule-level release.upgrade-n
 Each failure names the file, the line and both values. Versions are compared
 as strings, so `1.2.30` never matches `1.2.3`. Levels as for
 `ci_wp_verify_dist.sh`. `--no-readme` skips the readme rules and `Stable tag:`.
+With the plugin in a subdirectory the file is named from the repository root
+(see [Arguments and file paths](#arguments-and-file-paths)).
 
 The plugin is untrusted input. When the sources cannot be read, the errors of
 `wp_version_bump.sh` are printed with a `sources: ` prefix (in Actions between
@@ -216,7 +264,8 @@ scripts/ci_wp_make_pot.sh --slug my-plugin --name "My Plugin" \
   resolve inside `--dir` with symlinks followed, end in `.pot` and have no `..`
   part; otherwise exit 2.
 - In GitHub Actions the step outputs `changed=true|false` and `strings=<N>`
-  are set, and failures are annotations.
+  are set, and failures are annotations with the POT's path from the
+  repository root (see [Arguments and file paths](#arguments-and-file-paths)).
 - wp-cli's output holds file names and strings of the plugin. It is printed
   with a `make-pot: ` prefix and `##[` as `##?`, in Actions between
   `::stop-commands::` and a random token that is always a line of its own, so
@@ -280,7 +329,8 @@ scripts/ci_wp_plugin_meta_check.sh --dir . --exclude tests --rule-level meta.uni
   control character is refused (exit 2), and a value from a file is printed
   with control and non-ASCII bytes as `?`, cut to 80 characters, so it cannot
   start a workflow command. In GitHub Actions failures are annotations with a
-  path relative to the workspace.
+  path from the repository root (see
+  [Arguments and file paths](#arguments-and-file-paths)).
 
 Exit codes: 0 every error-level rule passed; 1 an error-level rule failed;
 2 bad arguments, a missing `--dir`, no main plugin file, a control character
