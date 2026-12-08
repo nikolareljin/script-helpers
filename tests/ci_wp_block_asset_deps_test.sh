@@ -380,27 +380,27 @@ expect 2 'needs a value' "--plugin without a value"
 run --plugin "my plugin"
 expect 2 'bad --plugin' "space in --plugin"
 run --plugin --skip-themes
-expect 2 'bad --plugin' "an option as --plugin"
+expect 2 "--plugin needs a value, and .* starts with '-'" "an option as --plugin"
 run --plugin ../x
 expect 2 'bad --plugin' "a path as --plugin"
 run "${ARGS[@]}" --container --privileged
-expect 2 'bad --container' "an option as --container"
+expect 2 "--container needs a value, and .* starts with '-'" "an option as --container"
 run "${ARGS[@]}" --container "a b"
 expect 2 'bad --container' "space in --container"
 run "${ARGS[@]}" --container c --container-user --privileged
-expect 2 'bad --container-user' "an option as --container-user"
+expect 2 "--container-user needs a value, and .* starts with '-'" "an option as --container-user"
 run "${ARGS[@]}" --container-user 33
 expect 2 '--container-user needs --container' "--container-user alone"
 run "${ARGS[@]}" --wp --info
-expect 2 'bad --wp' "an option as --wp"
+expect 2 "--wp needs a value, and .* starts with '-'" "an option as --wp"
 run "${ARGS[@]}" --wp ""
 expect 2 'bad --wp' "empty --wp"
 run --plugin fixture-block --path relative/dir
 expect 2 'bad --path' "relative --path"
 run --plugin fixture-block --path --require=/x.php
-expect 2 'bad --path' "an option as --path"
+expect 2 "--path needs a value, and .* starts with '-'" "an option as --path"
 run "${ARGS[@]}" --url --exec=x
-expect 2 'bad --url' "an option as --url"
+expect 2 "--url needs a value, and .* starts with '-'" "an option as --url"
 run "${ARGS[@]}" --url "a b"
 expect 2 'bad --url' "space in --url"
 run --plugin "x"$'\n'"y"

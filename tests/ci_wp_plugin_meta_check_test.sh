@@ -628,6 +628,11 @@ out="$(cd "$d" && GITHUB_ACTIONS=true GITHUB_WORKSPACE="$tmp" "$SCRIPT" 2>&1)"; 
 expect 1 "^::error file=case $n/my-plugin/readme.txt,title=meta.tested-up-to::" "Actions: path relative to GITHUB_WORKSPACE, --dir defaults to ."
 out="$(GITHUB_ACTIONS=true GITHUB_WORKSPACE="$tmp/cwd" "$SCRIPT" --dir "$d" 2>&1)"; rc=$?
 expect 1 '^::error file=readme.txt,title=meta.tested-up-to::' "a plugin outside the workspace: path in the plugin"
+out="$(cd "$d" && GITHUB_ACTIONS=true GITHUB_WORKSPACE="$d" "$SCRIPT" --repo-root "$tmp" 2>&1)"; rc=$?
+expect 1 "^::error file=case $n/my-plugin/readme.txt,title=meta.tested-up-to::" "--repo-root beats GITHUB_WORKSPACE and the current directory"
+expect 1 "^::error file=case $n/my-plugin/includes/api.php,line=2,title=meta.external-services::" "--repo-root: file and line of a source hit"
+out="$("$SCRIPT" --dir "$d" --repo-root "$tmp/cwd" 2>&1)"; rc=$?
+expect 2 '--repo-root .* does not hold ' "a --repo-root without the plugin is exit 2"
 
 # ---------------------------------------------------------------------------
 # 17. Bad input is exit 2.
@@ -662,6 +667,10 @@ run
 expect 2 'no main plugin file' "no main plugin file"
 out="$("$SCRIPT" --help 2>&1)"; rc=$?
 expect 0 'Usage: scripts/ci_wp_plugin_meta_check.sh' "--help"
+out="$("$SCRIPT" --dir "$d" --help 2>&1)"; rc=$?
+expect 2 '--help is read only as the first argument' "--help after another option is exit 2"
+out="$("$SCRIPT" --dir "$d" --main-file --help 2>&1)"; rc=$?
+expect 2 "--main-file needs a value, and '--help' starts with '-'" "--main-file --help is exit 2, not help"
 # The main file is found by its Plugin Name: header when it is not <slug>.php.
 mk; mv "$d/$MAIN" "$d/loader.php"; printf '<?php\n// not a plugin file\n' > "$d/a.php"
 run

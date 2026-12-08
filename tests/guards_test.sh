@@ -26,7 +26,7 @@ shlib_import guards || { echo "[guards_test][ERROR] cannot import guards" >&2; e
 
 tmp="$(mktemp -d)"
 trap 'if [[ ${BASHPID-$$} == "$$" ]]; then rm -rf "$tmp"; fi' EXIT
-unset GITHUB_ACTIONS GITHUB_STEP_SUMMARY WP_GUARDS_LEVEL WP_GUARDS_RULE_LEVELS
+unset GITHUB_ACTIONS GITHUB_STEP_SUMMARY GITHUB_WORKSPACE WP_GUARDS_LEVEL WP_GUARDS_RULE_LEVELS
 
 expect_eq() { # <label> <expected> <actual>
   if [[ "$2" == "$3" ]]; then ok "$1"; else error "$1: expected [$2], got [$3]"; fi
@@ -351,6 +351,77 @@ guards_summary >/dev/null; expect_eq "error failure exits 1" "1" "$?"
 grep -q -F '| rule | level | result |' "$GITHUB_STEP_SUMMARY" && grep -q -F '| `dist.dotfiles` | error | fail |' "$GITHUB_STEP_SUMMARY" \
   && ok "GITHUB_STEP_SUMMARY table" || error "GITHUB_STEP_SUMMARY: $(cat "$GITHUB_STEP_SUMMARY")"
 unset GITHUB_STEP_SUMMARY
+
+# --- guards_require_value ---------------------------------------------------
+guards_require_value --dir x; expect_eq "require_value: a value" "0" "$?"
+guards_require_value --dir ""; expect_eq "require_value: an empty value is a value" "0" "$?"
+guards_require_value --dir a-b; expect_eq "require_value: '-' inside a value" "0" "$?"
+out="$(guards_require_value --dir 2>&1)"; rc=$?
+expect_eq "require_value: no value is 2" "2" "$rc"
+expect_eq "require_value: no value, message" "guards_test.sh: --dir needs a value" "$out"
+for v in --help -h -x - --; do
+  out="$(guards_require_value --dir "$v" 2>&1)"; rc=$?
+  expect_eq "require_value: '$v' is 2" "2" "$rc"
+  expect_eq "require_value: '$v', message" "guards_test.sh: --dir needs a value, and '$v' starts with '-'" "$out"
+done
+out="$(guards_require_value --dir $'-x\n::error::pwned' 2>&1)"
+expect_eq "require_value: the refused value is cleaned" "guards_test.sh: --dir needs a value, and '-x?:?error:?pwned' starts with '-'" "$out"
+setup
+out="$(guards_parse_args --config -x.yml 2>&1)"; rc=$?
+expect_eq "parse_args: --config -x.yml is 2" "2" "$rc"
+expect_eq "parse_args: --config -x.yml, message" "guards_test.sh: --config needs a value, and '-x.yml' starts with '-'" "$out"
+printf 'level: off\n' > "$tmp/-dash.yml"
+( cd "$tmp" && guards_parse_args --config=-dash.yml && [[ "$(guards_level dist.size)" == off ]] ) \
+  && ok "parse_args: --config=FILE takes a name that starts with '-'" || error "parse_args: --config=-dash.yml was not read"
+
+# --- guards_file_prefix, guards_repo_file -----------------------------------
+mkdir -p "$tmp/repo/plugins/my-plugin" "$tmp/other" "$tmp/repo-2"
+ln -s "$tmp/repo" "$tmp/repo-link"
+plug="$tmp/repo/plugins/my-plugin"
+setup
+expect_eq "file_prefix: no root named" "" "$(guards_file_prefix "$plug")"
+expect_eq "file_prefix: the current directory is no root" "" "$(cd "$tmp/repo" && guards_file_prefix "$plug")"
+expect_eq "file_prefix: a fallback root" "plugins/my-plugin" "$(guards_file_prefix "$plug" "$tmp/repo")"
+expect_eq "file_prefix: the first fallback root that holds it" "repo/plugins/my-plugin" "$(guards_file_prefix "$plug" "$tmp/other" "$tmp" "$tmp/repo")"
+expect_eq "file_prefix: under GITHUB_WORKSPACE" "plugins/my-plugin" "$(GITHUB_WORKSPACE="$tmp/repo" guards_file_prefix "$plug")"
+expect_eq "file_prefix: GITHUB_WORKSPACE with a final slash" "plugins/my-plugin" "$(GITHUB_WORKSPACE="$tmp/repo/" guards_file_prefix "$plug/")"
+expect_eq "file_prefix: the directory is GITHUB_WORKSPACE" "" "$(GITHUB_WORKSPACE="$plug" guards_file_prefix "$plug" "$tmp")"
+expect_eq "file_prefix: GITHUB_WORKSPACE before a fallback root" "plugins/my-plugin" "$(GITHUB_WORKSPACE="$tmp/repo" guards_file_prefix "$plug" "$tmp")"
+expect_eq "file_prefix: outside GITHUB_WORKSPACE, a fallback root" "repo/plugins/my-plugin" "$(GITHUB_WORKSPACE="$tmp/other" guards_file_prefix "$plug" "$tmp")"
+expect_eq "file_prefix: outside every root" "" "$(GITHUB_WORKSPACE="$tmp/other" guards_file_prefix "$plug" "$tmp/repo-2")"
+expect_eq "file_prefix: a root that is only a name prefix" "" "$(GITHUB_WORKSPACE="$tmp/repo/plugins/my" guards_file_prefix "$plug")"
+expect_eq "file_prefix: repo-2 is not in repo" "" "$(GITHUB_WORKSPACE="$tmp/repo" guards_file_prefix "$tmp/repo-2")"
+expect_eq "file_prefix: GITHUB_WORKSPACE through a symlink" "plugins/my-plugin" "$(GITHUB_WORKSPACE="$tmp/repo-link" guards_file_prefix "$plug")"
+expect_eq "file_prefix: the directory through a symlink" "plugins/my-plugin" "$(GITHUB_WORKSPACE="$tmp/repo" guards_file_prefix "$tmp/repo-link/plugins/my-plugin")"
+expect_eq "file_prefix: a relative directory" "plugins/my-plugin" "$(cd "$tmp/repo" && GITHUB_WORKSPACE="$tmp/repo" guards_file_prefix plugins/my-plugin)"
+expect_eq "file_prefix: a relative GITHUB_WORKSPACE is no root" "" "$(cd "$tmp" && GITHUB_WORKSPACE=repo guards_file_prefix "$plug")"
+expect_eq "file_prefix: a directory that is not there yet" "plugins/new" "$(GITHUB_WORKSPACE="$tmp/repo" guards_file_prefix "$tmp/repo/plugins/new")"
+expect_eq "file_prefix: / as the root" "${plug#/}" "$(GITHUB_WORKSPACE=/ guards_file_prefix "$plug")"
+guards_file_prefix "" 2>/dev/null; expect_eq "file_prefix: no directory is 2" "2" "$?"
+guards_set_repo_root "$tmp/no-such-dir" 2>/dev/null; expect_eq "set_repo_root: a missing directory is 2" "2" "$?"
+guards_set_repo_root "" 2>/dev/null; expect_eq "set_repo_root: empty is 2" "2" "$?"
+guards_set_repo_root "$tmp"; expect_eq "set_repo_root: a directory" "0" "$?"
+expect_eq "file_prefix: --repo-root beats GITHUB_WORKSPACE" "repo/plugins/my-plugin" "$(GITHUB_WORKSPACE="$tmp/repo" guards_file_prefix "$plug")"
+guards_set_repo_root "$tmp/other"
+out="$(GITHUB_WORKSPACE="$tmp/repo" guards_file_prefix "$plug" "$tmp" 2>&1)"; rc=$?
+expect_eq "file_prefix: outside --repo-root is 2, whatever else holds it" "2" "$rc"
+case "$out" in *"--repo-root $tmp/other does not hold $plug"*) ok "file_prefix: outside --repo-root, message" ;; *) error "file_prefix: outside --repo-root: $out" ;; esac
+( cd "$tmp" && guards_set_repo_root repo && [[ "$(cd / && guards_file_prefix "$plug")" == plugins/my-plugin ]] ) \
+  && ok "set_repo_root: a relative directory is kept absolute" || error "set_repo_root: relative directory"
+guards_reset
+expect_eq "reset forgets --repo-root" "" "$(guards_file_prefix "$plug")"
+
+expect_eq "repo_file: prefix and path" "plugins/my-plugin/readme.txt" "$(guards_repo_file plugins/my-plugin readme.txt)"
+expect_eq "repo_file: no prefix: unchanged" "./a/../readme.txt" "$(guards_repo_file "" ./a/../readme.txt)"
+expect_eq "repo_file: an absolute path: unchanged" "/x/readme.txt" "$(guards_repo_file plugins/my-plugin /x/readme.txt)"
+expect_eq "repo_file: an empty path stays empty" "" "$(guards_repo_file plugins/my-plugin "")"
+expect_eq "repo_file: ./ is dropped" "plugins/my-plugin/includes/a.php" "$(guards_repo_file plugins/my-plugin ./includes//a.php)"
+expect_eq "repo_file: .. leaves the plugin" "plugins/CHANGELOG.md" "$(guards_repo_file plugins/my-plugin ../CHANGELOG.md)"
+expect_eq "repo_file: .. to the root" "CHANGELOG.md" "$(guards_repo_file plugins/my-plugin ../../CHANGELOG.md)"
+expect_eq "repo_file: .. above the root is kept" "../CHANGELOG.md" "$(guards_repo_file my-plugin ../../CHANGELOG.md)"
+expect_eq "repo_file: a name with a space and a newline" $'my dir/a\nb c.php' "$(guards_repo_file "my dir" $'a\nb c.php')"
+expect_eq "repo_file: the plugin directory itself" "plugins" "$(guards_repo_file plugins/my-plugin ..)"
+expect_eq "repo_file: the root itself" "." "$(guards_repo_file my-plugin ..)"
 
 if [[ $failures -eq 0 ]]; then
   note "all guards tests passed"

@@ -30,7 +30,7 @@ done
 tmp="$(mktemp -d)"
 # Guarded: a subshell inherits this trap. See tests/run_bounded_test.sh.
 trap 'if [[ ${BASHPID-$$} == "$$" ]]; then rm -rf -- "$tmp"; fi' EXIT
-unset CI GITHUB_ACTIONS GITHUB_STEP_SUMMARY WP_GUARDS_LEVEL WP_GUARDS_RULE_LEVELS
+unset CI GITHUB_ACTIONS GITHUB_STEP_SUMMARY GITHUB_WORKSPACE WP_GUARDS_LEVEL WP_GUARDS_RULE_LEVELS
 cd "$tmp" || exit 1
 
 # make_plugin <dir>: a plugin "my-plugin" at 1.2.3 in <dir>/my-plugin.
@@ -304,6 +304,63 @@ run "$GATE" --workdir "$q" --version 1.2.3
 expect 1 "could not read the version sources" "gate: unreadable sources fail closed"
 out="$(GITHUB_ACTIONS=true "$GATE" --workdir "$p" --version 1.2.4 2>&1)"; rc=$?
 expect 1 "^::error file=my-plugin.php,line=4,title=release.version::Version: is '1.2.3', release is '1.2.4'" "gate: GitHub annotation with file and line"
+
+
+# A plugin in a subdirectory of the repository: file= is the path from the
+# repository root, so the annotation attaches to the file. $p is
+# $tmp/gate/my-plugin, and the test runs in $tmp.
+out="$(GITHUB_ACTIONS=true GITHUB_WORKSPACE="$tmp/gate" "$GATE" --workdir "$p" --version 1.2.4 2>&1)"; rc=$?
+expect 1 "^::error file=my-plugin/my-plugin.php,line=4,title=release.version::Version: is '1.2.3'" "gate: plugin in a subdirectory of GITHUB_WORKSPACE: file and line"
+expect 1 "^::error file=my-plugin/readme.txt,line=2,title=release.version::" "gate: subdirectory: the readme"
+expect 1 "^::error file=my-plugin/package.json,line=3,title=release.version::" "gate: subdirectory: package.json"
+expect 1 "^::error file=my-plugin/CHANGELOG.md,title=release.changelog::" "gate: subdirectory: the changelog"
+expect 1 "^::error file=my-plugin/readme.txt,title=release.upgrade-notice::" "gate: subdirectory: the readme sections"
+if grep -E '^::error file=(my-plugin\.php|readme\.txt|CHANGELOG\.md|package\.json)[,:]' <<<"$out" >/dev/null; then
+  error "gate: subdirectory: a file= without the directory: $out"
+else
+  note "ok: gate: subdirectory: no file= without the directory"
+fi
+out="$(GITHUB_ACTIONS=true GITHUB_WORKSPACE="$tmp/gate/" "$GATE" --workdir "$p" --version 1.2.4 2>&1)"; rc=$?
+expect 1 "^::error file=my-plugin/my-plugin.php,line=4," "gate: GITHUB_WORKSPACE with a final slash"
+out="$(cd "$p" && GITHUB_ACTIONS=true GITHUB_WORKSPACE="$tmp" "$GATE" --version 1.2.4 2>&1)"; rc=$?
+expect 1 "^::error file=gate/my-plugin/my-plugin.php,line=4," "gate: two directories down, --workdir defaults to ."
+ln -s "$tmp/gate" "$tmp/gate-link"
+out="$(GITHUB_ACTIONS=true GITHUB_WORKSPACE="$tmp/gate-link" "$GATE" --workdir "$p" --version 1.2.4 2>&1)"; rc=$?
+expect 1 "^::error file=my-plugin/my-plugin.php,line=4," "gate: GITHUB_WORKSPACE through a symlink"
+# The plugin is the repository root, or outside it: the path in the plugin.
+out="$(GITHUB_ACTIONS=true GITHUB_WORKSPACE="$p" "$GATE" --workdir "$p" --version 1.2.4 2>&1)"; rc=$?
+expect 1 "^::error file=my-plugin.php,line=4,title=release.version::" "gate: plugin at the repository root: file= unchanged"
+expect 1 "^::error file=CHANGELOG.md,title=release.changelog::" "gate: plugin at the root: the changelog unchanged"
+out="$(GITHUB_ACTIONS=true GITHUB_WORKSPACE="$tmp/a" "$GATE" --workdir "$p" --version 1.2.4 2>&1)"; rc=$?
+expect 1 "^::error file=my-plugin.php,line=4,title=release.version::" "gate: plugin outside GITHUB_WORKSPACE: the path in the plugin"
+out="$(GITHUB_ACTIONS=true GITHUB_WORKSPACE="$tmp/gate/my" "$GATE" --workdir "$p" --version 1.2.4 2>&1)"; rc=$?
+expect 1 "^::error file=my-plugin.php,line=4,title=release.version::" "gate: a workspace that is only a name prefix holds no plugin"
+# --repo-root names the root; it beats GITHUB_WORKSPACE and also sets the
+# plain-text path.
+out="$(GITHUB_ACTIONS=true GITHUB_WORKSPACE="$tmp/gate" "$GATE" --workdir "$p" --version 1.2.4 --repo-root "$tmp" 2>&1)"; rc=$?
+expect 1 "^::error file=gate/my-plugin/my-plugin.php,line=4," "gate: --repo-root beats GITHUB_WORKSPACE"
+run "$GATE" --workdir "$p" --version 1.2.4 --repo-root gate
+expect 1 "^ERROR \[release.version\] my-plugin/my-plugin.php:4: Version: is '1.2.3'" "gate: a relative --repo-root, plain text"
+run "$GATE" --workdir "$p" --version 1.2.4
+expect 1 "^ERROR \[release.version\] my-plugin.php:4: Version: is '1.2.3'" "gate: no root named: the current directory is not one"
+# A changelog above the plugin is named by its own path.
+cp "$p/CHANGELOG.md" "$tmp/gate/CHANGELOG.md"
+out="$(GITHUB_ACTIONS=true GITHUB_WORKSPACE="$tmp" "$GATE" --workdir "$p" --version 1.2.4 --changelog ../CHANGELOG.md 2>&1)"; rc=$?
+expect 1 "^::error file=gate/CHANGELOG.md,title=release.changelog::" "gate: --changelog ../CHANGELOG.md is named from the root"
+run "$GATE" --workdir "$p" --version 1.2.3 --repo-root "$tmp/a"
+expect 2 "--repo-root .* does not hold " "gate: a --repo-root without the plugin: exit 2"
+run "$GATE" --workdir "$p" --version 1.2.3 --repo-root "$tmp/no-such-dir"
+expect 2 "--repo-root is not a directory" "gate: a missing --repo-root: exit 2"
+
+# Help is read only as the first argument, and a value does not start with '-'.
+run "$GATE" --workdir "$p" --version 1.2.4 --main-file --help
+expect 2 "--main-file needs a value, and '--help' starts with '-'" "gate: --main-file --help is exit 2, not help"
+run "$GATE" --workdir "$p" --version 1.2.4 --help
+expect 2 "--help is read only as the first argument" "gate: --help after other options is exit 2"
+run "$BUMP" --workdir "$p" --show --help
+expect 2 "--help is read only as the first argument" "bump: --help after other options is exit 2"
+run "$BUMP" --workdir "$p" --bump --dry-run
+expect 2 "--bump needs a value, and '--dry-run' starts with '-'" "bump: an option as the --bump value is exit 2"
 
 run "$GATE" --workdir "$p" --ref main
 expect 2 "not a release version" "gate: branch without a version: exit 2"

@@ -34,7 +34,7 @@ tmp="$(mktemp -d)"
 # Guarded: a subshell inherits this trap. See tests/run_bounded_test.sh.
 trap 'if [[ ${BASHPID-$$} == "$$" ]]; then rm -rf -- "$tmp"; fi' EXIT
 
-unset CI GITHUB_ACTIONS GITHUB_STEP_SUMMARY GITHUB_OUTPUT WP_GUARDS_LEVEL WP_GUARDS_RULE_LEVELS
+unset CI GITHUB_ACTIONS GITHUB_STEP_SUMMARY GITHUB_OUTPUT GITHUB_WORKSPACE WP_GUARDS_LEVEL WP_GUARDS_RULE_LEVELS
 cd "$tmp" || exit 1
 
 # ------------------------------------------------------------- the plugin
@@ -270,7 +270,9 @@ expect 2 'not a whole number' "bad --min-strings"
 run "${ARGS[@]}" --runner podman
 expect 2 'bad --runner' "bad --runner"
 run "${ARGS[@]}" --image --privileged
-expect 2 'bad --image' "an option as --image"
+expect 2 "--image needs a value, and '--privileged' starts with '-'" "an option as --image"
+run "${ARGS[@]}" --image 'wordpress --privileged'
+expect 2 'bad --image' "an option inside --image"
 run "${ARGS[@]}" --pot "$tmp/x.txt"
 expect 2 'must end in .pot' "--pot without .pot"
 run "${ARGS[@]}" --pot "$plugin/../../x.pot"
@@ -300,6 +302,19 @@ STUB_STRINGS=0 GITHUB_ACTIONS=true run "${ARGS[@]}"
 expect 1 '::error file=.*title=pot.min-strings::' "CI: ::error annotation"
 out="$(cd "$tmp/my dir" && STUB_STRINGS=0 GITHUB_ACTIONS=true PATH="$tmp/wpbin:$BASE_PATH" "$BASH_BIN" "$SCRIPT" "${ARGS[@]}" 2>&1)"; rc=$?
 expect 1 '::error file=my-plugin/languages/my-plugin.pot,' "CI: annotation path relative to the workspace"
+# The step runs in another directory than the checkout (working-directory:).
+out="$(cd "$tmp" && STUB_STRINGS=0 GITHUB_ACTIONS=true GITHUB_WORKSPACE="$tmp/my dir" PATH="$tmp/wpbin:$BASE_PATH" "$BASH_BIN" "$SCRIPT" "${ARGS[@]}" 2>&1)"; rc=$?
+expect 1 '^::error file=my-plugin/languages/my-plugin.pot,title=pot.min-strings::' "CI: path from GITHUB_WORKSPACE, not from the current directory"
+out="$(cd "$plugin" && STUB_STRINGS=0 GITHUB_ACTIONS=true GITHUB_WORKSPACE="$plugin" PATH="$tmp/wpbin:$BASE_PATH" "$BASH_BIN" "$SCRIPT" "${ARGS[@]}" 2>&1)"; rc=$?
+expect 1 '^::error file=languages/my-plugin.pot,title=pot.min-strings::' "CI: plugin at the repository root: the path in the plugin"
+STUB_STRINGS=0 GITHUB_ACTIONS=true run "${ARGS[@]}" --repo-root "$tmp"
+expect 1 '^::error file=my dir/my-plugin/languages/my-plugin.pot,title=pot.min-strings::' "CI: --repo-root names the root"
+STUB_STRINGS=0 run "${ARGS[@]}" --repo-root "$tmp/wpbin"
+expect 2 '--repo-root .* does not hold ' "a --repo-root without the plugin is exit 2"
+run "${ARGS[@]}" --help
+expect 2 '--help is read only as the first argument' "--help after other options is exit 2"
+run --slug my-plugin --name -My- --bugs-url https://example.com/issues --dir --help
+expect 2 "--dir needs a value, and '--help' starts with '-'" "--name takes '-My-'; --dir --help is exit 2, not help"
 
 # wp-cli output holds plugin-controlled text: no line of it may start a
 # workflow command, CR included.

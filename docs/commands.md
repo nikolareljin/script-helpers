@@ -1631,7 +1631,8 @@ Usage: scripts/ci_wp_block_asset_deps.sh --plugin <slug> [--path <dir>] [--wp <c
   --rule-level <id=level>   Level for one rule; off skips it. Repeatable.
   --config <file>           Rule levels file (default: .wp-guards.yml in the current
                             directory).
-  -h, --help                Show this help message.
+  -h, --help                Show this help message. Read only as the first
+                            argument; anywhere else it is exit 2.
 ```
 
 Exit codes:
@@ -1639,9 +1640,10 @@ Exit codes:
 ```text
 0  No error-level rule failed (also -h/--help, and when the rule is off).
 1  An error-level rule failed.
-2  Bad input: unknown option, an option without its value, a missing or bad
---plugin, a bad --path, --wp, --container, --container-user, --url or
-level, or --container-user without --container.
+2  Bad input: unknown option, an option without its value or with one that
+starts with '-', a missing or bad --plugin, a bad --path, --wp,
+--container, --container-user, --url or level, or --container-user without
+--container.
 3  The check could not run: wp or docker is missing, wp failed, the plugin
 is not active, WordPress could not be loaded without it, or the output
 was not the expected report, or held a bad block name or version. No
@@ -1676,7 +1678,8 @@ Usage: scripts/ci_wp_build.sh [options]
                                 Same bash requirement.
   --docker-user <user>          User for those images, as uid:gid (default: the invoking user).
   --zip <true|false>            Also produce <out-dir>/<slug>-<version>.zip (default: true).
-  -h, --help                    Show this help message.
+  -h, --help                    Show this help message. Read only as the first
+                                argument; anywhere else it is exit 2.
 ```
 
 Exit codes:
@@ -1685,11 +1688,11 @@ Exit codes:
 0  Tree (and zip) built (also -h/--help).
 1  Symlinks that cannot be packaged, no PHP file at the staged root, or a
 packaging step failed.
-2  Bad arguments: unknown option, an option without its value, missing
---workdir, a bad --slug, --version or --zip, a tool missing on PATH, an
---out-dir that is the plugin directory or contains it, no usable
-Version: header, or --exclude-from not found. An --out-dir inside the
-plugin is allowed and left out of the package.
+2  Bad arguments: unknown option, an option without its value or with one
+that starts with '-', missing --workdir, a bad --slug, --version or --zip,
+a tool missing on PATH, an --out-dir that is the plugin directory or
+contains it, no usable Version: header, or --exclude-from not found. An
+--out-dir inside the plugin is allowed and left out of the package.
 N  A failing composer or asset command exits with its own code.
 ```
 
@@ -1707,6 +1710,7 @@ Generate a WordPress plugin POT with stable headers, so an unchanged tree gives 
 Usage: scripts/ci_wp_make_pot.sh --slug <slug> --name <name> --bugs-url <url> [options]
   --slug <slug>             Plugin slug and text domain.
   --name <name>             Product name, used for Project-Id-Version.
+                            The value may start with '-'.
   --bugs-url <url>          http(s) URL for Report-Msgid-Bugs-To.
   --dir <path>              Plugin source directory (default: the current directory).
   --pot <path>              POT to write (default: <dir>/languages/<slug>.pot). Must
@@ -1718,11 +1722,15 @@ Usage: scripts/ci_wp_make_pot.sh --slug <slug> --name <name> --bugs-url <url> [o
   --runner <auto|wp|docker> Where wp-cli runs (default: auto: wp on PATH, else docker).
   --image <image>           wp-cli image for --runner docker (default:
                             CI_DEFAULT_WP_CLI_IMAGE from lib/ci_defaults.sh).
+  --repo-root <dir>         Repository root: a failure names a file by its path
+                            from there (default: GITHUB_WORKSPACE, else the
+                            current directory, when --dir is inside).
   --level <error|warn|off>  Level for every rule not set by id.
   --rule-level <id=level>   Level for one rule. Repeatable.
   --config <file>           Rule levels file (default: .wp-guards.yml in the current
                             directory).
-  -h, --help                Show this help message.
+  -h, --help                Show this help message. Read only as the first
+                            argument; anywhere else it is exit 2.
 ```
 
 Exit codes:
@@ -1730,9 +1738,11 @@ Exit codes:
 ```text
 0  The POT is up to date or was replaced; no error-level rule failed (also -h/--help).
 1  An error-level rule failed; the POT was not replaced.
-2  Bad arguments: unknown option, an option without its value, a missing
---slug, --name or --bugs-url, a bad slug, name, URL, number or level, a
-missing --dir, a bad --pot or one outside --dir, or a --dir docker cannot mount.
+2  Bad arguments: unknown option, an option without its value or with one
+that starts with '-', a missing --slug, --name or --bugs-url, a bad slug,
+name, URL, number or level, a missing --dir, a bad --pot or one outside
+--dir, or a --dir docker cannot mount. Also a --repo-root that is no
+directory or does not hold --dir.
 3  The POT could not be generated: neither wp nor docker is available, or
 wp i18n make-pot failed or wrote no POT, or the POT could not be
 written. No level lowers this.
@@ -1767,6 +1777,7 @@ Usage: scripts/ci_wp_phpunit.sh [options]
   --db-name <name>              Database name (default: wordpress_test).
   --db-user <user>              Database user (default: wordpress).
   --db-password <password>      Database password (default: wordpress).
+                                The value may start with '-'.
   --db-image <image>            Start this database in Docker and stop it afterwards. Empty means
                                 the database already exists (default: empty).
   --db-wait-seconds <seconds>   Max seconds to wait for a started database (default: 60).
@@ -1777,7 +1788,8 @@ Usage: scripts/ci_wp_phpunit.sh [options]
                                 image's default, usually root (default: the invoking user).
   --test-command <command>      Command that runs the tests (default: ./vendor/bin/phpunit).
   --skip-provision <true|false> Reuse an existing test library rather than downloading (default: false).
-  -h, --help                    Show this help message.
+  -h, --help                    Show this help message. Read only as the first
+                                argument; anywhere else it is exit 2.
 ```
 
 Exit codes:
@@ -1787,12 +1799,12 @@ Exit codes:
 1  The database did not start, the WordPress test library could not be
 provisioned, the cloned tag does not point at the pinned commit, or a
 step failed.
-2  Bad arguments: unknown option, an option without its value, a relative
-or unsafe --wp-tests-dir or --wp-core-dir, missing --workdir, a
-database host a container cannot reach, a --wp-commit that is not 40
-hex digits, an unreadable --wp-pins, a --wp-version that is not X.Y.Z,
-X.Y or latest, or a WordPress tag or minor the pins file does not list
-(without --allow-unpinned-wp true).
+2  Bad arguments: unknown option, an option without its value or with one
+that starts with '-', a relative or unsafe --wp-tests-dir or
+--wp-core-dir, missing --workdir, a database host a container cannot
+reach, a --wp-commit that is not 40 hex digits, an unreadable --wp-pins, a
+--wp-version that is not X.Y.Z, X.Y or latest, or a WordPress tag or minor
+the pins file does not list (without --allow-unpinned-wp true).
 N  The PHPUnit command exits with its own code.
 ```
 
@@ -1818,6 +1830,7 @@ Usage: scripts/ci_wp_plugin_check.sh [options]
   --db-name <name>                         Database name (default: wordpress).
   --db-user <user>                         Database user (default: wordpress).
   --db-password <password>                 Database password (default: wordpress).
+                                           The value may start with '-'.
   --host-port <port>                       WordPress host port (default: 8080).
   --out-dir <path>                         Directory for output artifacts (default: test/tmp).
   --exclude-directories <list>             Comma-separated directories `wp plugin check` skips.
@@ -1827,8 +1840,10 @@ Usage: scripts/ci_wp_plugin_check.sh [options]
   --activate-network <true|false>          Activate plugin network-wide (default: true).
   --admin-user <user>                      WordPress admin username (default: admin).
   --admin-password <password>              WordPress admin password (default: admin).
+                                           The value may start with '-'.
   --admin-email <email>                    WordPress admin email (default: admin@example.com).
   --site-title <title>                     WordPress site title (default: WP Test Site).
+                                           The value may start with '-'.
   --meta-check-script <path>               Optional container-visible WP eval-file script for meta checks.
   --php-lint-command <command>             Standalone PHP lint command.
   --phpcs-warning-command <command>        Standalone PHPCS warning command.
@@ -1836,7 +1851,8 @@ Usage: scripts/ci_wp_plugin_check.sh [options]
   --phpunit-working-directory <path>       Working directory for standalone PHPUnit (default: .).
   --fail-on-findings <true|false>          Fail on plugin-check errors (default: false).
   --cleanup <true|false>                   Clean up Docker resources on exit (default: true).
-  -h, --help                               Show this help message.
+  -h, --help                               Show this help message. Read only as the first
+                                           argument; anywhere else it is exit 2.
 ```
 
 Exit codes:
@@ -1845,10 +1861,10 @@ Exit codes:
 0  No plugin-check errors, or findings reported only with --fail-on-findings
 false (also -h/--help).
 1  The database did not become ready within --db-wait-seconds.
-2  Bad arguments: unknown option, an option without its value, a bad
-true/false, port or wait value, missing --plugin-slug, compose file or
-plugin source not found, a bad --plugin-src-env name, or python3 missing
-with --fail-on-findings true.
+2  Bad arguments: unknown option, an option without its value or with one
+that starts with '-', a bad true/false, port or wait value, missing
+--plugin-slug, compose file or plugin source not found, a bad
+--plugin-src-env name, or python3 missing with --fail-on-findings true.
 4  Plugin-check reported errors, or wp plugin check is unavailable, with
 --fail-on-findings true.
 5  The plugin-check or meta-check JSON could not be parsed, or wp plugin
@@ -1881,11 +1897,15 @@ Usage: scripts/ci_wp_plugin_meta_check.sh [--dir <path>] [options]
                             node_modules and vendor are always skipped.
   --json <file>             Also write the result as JSON: for every rule its
                             level, status and message.
+  --repo-root <dir>         Repository root: a failure names a file by its path
+                            from there (default: GITHUB_WORKSPACE, else the
+                            current directory, when --dir is inside).
   --level <error|warn|off>  Level for every rule not set by id.
   --rule-level <id=level>   Level for one rule; off skips it. Repeatable.
   --config <file>           Rule levels file (default: .wp-guards.yml in the current
                             directory).
-  -h, --help                Show this help message.
+  -h, --help                Show this help message. Read only as the first
+                            argument; anywhere else it is exit 2.
 ```
 
 Exit codes:
@@ -1893,10 +1913,12 @@ Exit codes:
 ```text
 0  Every error-level rule passed (also -h/--help).
 1  An error-level rule failed.
-2  Bad input: unknown option, an option without its value, a bad level, slug,
---exclude or --main-file, a missing --dir, no main plugin file, a control
-character in a file name, a tree that could not be listed, or a --json
-file that cannot be written or lies behind a symlink.
+2  Bad input: unknown option, an option without its value or with one that
+starts with '-', a bad level, slug, --exclude or --main-file, a missing
+--dir, no main plugin file, a control character in a file name, a tree
+that could not be listed, or a --json file that cannot be written or lies
+behind a symlink. Also a --repo-root that is no directory or does not hold
+--dir.
 ```
 
 Example:
@@ -1923,10 +1945,14 @@ Usage: scripts/ci_wp_release_gate.sh (--version <X.Y.Z> | --ref <ref>) [options]
   --constant-file <file>    File that defines it (default: the main file).
   --changelog <file>        Changelog, relative to --workdir (default: CHANGELOG.md).
   --allow-trunk             Accept "Stable tag: trunk".
+  --repo-root <dir>         Repository root: a failure names a file by its path
+                            from there (default: GITHUB_WORKSPACE, when
+                            --workdir is inside it).
   --level <error|warn|off>  Level for every rule not set by id.
   --rule-level <id=level>   Level for one rule. Repeatable.
   --config <file>           Rule levels file (default: .wp-guards.yml in the current directory).
-  -h, --help                Show this help message.
+  -h, --help                Show this help message. Read only as the first
+                            argument; anywhere else it is exit 2.
 ```
 
 Exit codes:
@@ -1934,9 +1960,10 @@ Exit codes:
 ```text
 0  Every error-level rule passed (also -h/--help).
 1  An error-level rule failed, or the version sources could not be read.
-2  Bad arguments: unknown option, an option without its value, neither or both
-of --version and --ref, a version that is not X.Y.Z[-pre], a bad level,
-a missing --workdir, or awk missing.
+2  Bad arguments: unknown option, an option without its value or with one
+that starts with '-', neither or both of --version and --ref, a version
+that is not X.Y.Z[-pre], a bad level, a missing --workdir, or awk missing.
+Also a --repo-root that is no directory or does not hold --workdir.
 ```
 
 Example:
@@ -1971,7 +1998,8 @@ Usage: scripts/ci_wp_smoke.sh [--dir <path>] [--slug <slug>] [--wp-image <image>
   --rule-level <id=level>   Level for one rule; off skips it. Repeatable.
   --config <file>           Rule levels file (default: .wp-guards.yml in the current
                             directory).
-  -h, --help                Show this help message.
+  -h, --help                Show this help message. Read only as the first
+                            argument; anywhere else it is exit 2.
 ```
 
 Exit codes:
@@ -1979,9 +2007,9 @@ Exit codes:
 ```text
 0  No error-level rule failed (also -h/--help).
 1  An error-level rule failed.
-2  Bad input: unknown option, an option without its value, a bad level,
-slug, image, namespace, prefix or number, a missing --dir or --assert
-file, or a --dir docker cannot mount.
+2  Bad input: unknown option, an option without its value or with one that
+starts with '-', a bad level, slug, image, namespace, prefix or number, a
+missing --dir or --assert file, or a --dir docker cannot mount.
 3  The stack could not run: docker or docker compose is missing, the stack
 did not start, WordPress did not install, or WordPress without the
 plugin did not answer. No level lowers this.
@@ -2021,11 +2049,16 @@ Usage: scripts/ci_wp_verify_dist.sh (--dir <path> | --zip <file>) [options]
                             (default: 0, no check).
   --manifest <path>         Write the sorted file list here (default: next to --zip
                             as <zip without .zip>.manifest.txt; none for --dir only).
+  --repo-root <dir>         Repository root: with --dir alone a failure names a
+                            file by its path from there (default:
+                            GITHUB_WORKSPACE, when --dir is inside it). With
+                            --zip: the path in the zip.
   --level <error|warn|off>  Level for every rule not set by id.
   --rule-level <id=level>   Level for one rule. Repeatable.
   --config <file>           Rule levels file (default: .wp-guards.yml in the current
                             directory). One inside the payload is never read.
-  -h, --help                Show this help message.
+  -h, --help                Show this help message. Read only as the first
+                            argument; anywhere else it is exit 2.
 ```
 
 Exit codes:
@@ -2033,10 +2066,12 @@ Exit codes:
 ```text
 0  Every error-level rule passed (also -h/--help).
 1  An error-level rule failed, or the payload is above --max-size-kb.
-2  Bad arguments: unknown option, an option without its value, neither --dir
-nor --zip, a missing directory or zip, a bad number or level, --max-size-kb
-above 25600 without --allow-oversize, --warn-size-kb above --max-size-kb,
-unzip missing, or a zip that could not be unpacked.
+2  Bad arguments: unknown option, an option without its value or with one
+that starts with '-', neither --dir nor --zip, a missing directory or zip,
+a bad number or level, --max-size-kb above 25600 without --allow-oversize,
+--warn-size-kb above --max-size-kb, unzip missing, or a zip that could not
+be unpacked. Also a --repo-root that is no directory or, with --dir alone,
+does not hold --dir.
 ```
 
 Example:
@@ -3550,7 +3585,8 @@ Usage: scripts/wp_version_bump.sh (--bump <major|minor|patch|X.Y.Z> | --show) [o
                             or const NAME = 'X'.
   --constant-file <file>    File that defines the constant (default: the main file).
   --dry-run                 Print what would change; write nothing.
-  -h, --help                Show this help message.
+  -h, --help                Show this help message. Read only as the first
+                            argument; anywhere else it is exit 2.
 ```
 
 Exit codes:
@@ -3560,9 +3596,9 @@ Exit codes:
 1  A source is missing, holds more than one version, disagrees with Version:
 on a major/minor/patch bump, is a symlink, is not plain text (NUL bytes), or
 a file could not be written. Nothing is written when any check fails.
-2  Bad arguments: unknown option, an option without its value, neither or both
-of --bump and --show, a bad version or constant name, a missing --workdir,
-or awk missing.
+2  Bad arguments: unknown option, an option without its value or with one
+that starts with '-', neither or both of --bump and --show, a bad version
+or constant name, a missing --workdir, or awk missing.
 ```
 
 Example:

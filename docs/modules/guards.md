@@ -57,7 +57,12 @@ Functions
 
 - guards_parse_args args...
   - Purpose: Take `--level X`, `--rule-level id=X` (also the `--flag=value` forms) and `--config FILE`; every other argument is kept, in order, in the `GUARDS_REST` array.
-  - Returns: 0; 2 on a missing value, a malformed pair or an invalid level.
+  - Returns: 0; 2 on a missing value, a malformed pair, an invalid level or a `--config FILE` that starts with `-` (`--config=FILE` takes any name).
+
+- guards_require_value "$@"
+  - Purpose: Inside an option loop, with `$1` the option: check that a value follows and that it does not start with `-`, so `--main-file --help` is a missing value and not a file named `--help`. An empty value passes. For a password or free text use `require_value` from [help](help.md), which checks only that a value follows.
+  - Output (stderr): `<script>: <option> needs a value`, with the refused value printed through `guards_clean`.
+  - Returns: 0; 2 when the option is the last argument or the value starts with `-`.
 
 - guards_set_level level
   - Purpose: Set the command-line global level (source 2). Returns 2 on an invalid level.
@@ -89,7 +94,31 @@ Functions
   - Returns: 1 when an `error`-level rule failed; 2 on an invalid level setting; else 0.
 
 - guards_reset
-  - Purpose: Forget every rule, result and level setting (for tests and scripts that run several passes).
+  - Purpose: Forget every rule, result, level setting and the `guards_set_repo_root` directory (for tests and scripts that run several passes).
+
+File paths from the repository root
+-----------------------------------
+
+A guard checks a plugin directory and knows its files by their path in the plugin. A GitHub annotation attaches only to a path from the repository root, so with the plugin in `plugins/my-plugin` the guard puts that prefix before each path it hands to `guards_fail`:
+
+```bash
+rel="$(guards_file_prefix "$plugin_dir")" || exit 2     # plugins/my-plugin, or empty
+guards_fail meta.stable-tag "no Stable tag: line" "$(guards_repo_file "$rel" readme.txt)"
+# ::error file=plugins/my-plugin/readme.txt,title=meta.stable-tag::no Stable tag: line
+```
+
+- guards_set_repo_root dir
+  - Purpose: Name the repository root (a guard's `--repo-root`). `guards_file_prefix` then uses this directory alone.
+  - Returns: 0; 2 when `dir` is empty or no directory.
+
+- guards_file_prefix dir [fallback-root...]
+  - Purpose: Print the path of `dir` relative to the repository root, without a final `/`; nothing when `dir` is the root or in no root. The root is the first that holds `dir`: `GITHUB_WORKSPACE`, then each `fallback-root` (for example `"$PWD"`). After `guards_set_repo_root` it is that directory alone. Paths are compared as given and, when both exist, with symlinks resolved.
+  - Output (stdout): the prefix, no newline.
+  - Returns: 0; 2 when `dir` is empty, or not inside the `guards_set_repo_root` directory.
+
+- guards_repo_file prefix path
+  - Purpose: Print `path` (relative to the plugin directory) as a path from the repository root: `prefix/path` with `.` parts dropped and `x/..` pairs resolved by name, so `../CHANGELOG.md` under `plugins/my-plugin` is `plugins/CHANGELOG.md`. With an empty prefix, and for an absolute or empty path, the path is printed unchanged.
+  - Output (stdout): the path, no newline.
 
 Untrusted text
 --------------

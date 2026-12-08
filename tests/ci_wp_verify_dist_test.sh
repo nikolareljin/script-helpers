@@ -37,7 +37,7 @@ trap 'if [[ ${BASHPID-$$} == "$$" ]]; then rm -rf "$tmp"; fi' EXIT
 
 # The checks must not depend on the CI that runs this test, nor on a
 # .wp-guards.yml in this repository.
-unset CI GITHUB_ACTIONS GITHUB_STEP_SUMMARY WP_GUARDS_LEVEL WP_GUARDS_RULE_LEVELS
+unset CI GITHUB_ACTIONS GITHUB_STEP_SUMMARY GITHUB_WORKSPACE WP_GUARDS_LEVEL WP_GUARDS_RULE_LEVELS
 cd "$tmp" || exit 1
 
 # A gitleaks stand-in: a finding for each file holding the marker, reported
@@ -361,6 +361,14 @@ run --dir "$CLEAN" --max-size-kb 12k
 expect 2 'not a whole number' "a bad number"
 run --help
 expect 0 'Usage: scripts/ci_wp_verify_dist.sh' "--help"
+run --dir "$CLEAN" --help
+expect 2 '--help is read only as the first argument' "--help after another option is exit 2"
+run --dir "$CLEAN" --main-file --help
+expect 2 "--main-file needs a value, and '--help' starts with '-'" "--main-file --help is exit 2, not help"
+run --dir "$CLEAN" --config -x.yml
+expect 2 "--config needs a value, and '-x.yml' starts with '-'" "--config with a value that starts with '-'"
+run --dir "$CLEAN" --config=-x.yml
+expect 2 'config not found: -x.yml' "--config=FILE takes a name that starts with '-'"
 
 # ---------------------------------------------------------------------------
 # 6. Payload text in the log runs no GitHub workflow command.
@@ -420,6 +428,33 @@ sed 's/^\( \* Version:\).*/\1 1.0##[error]v/' "$d/wp-plugin-clean.php" > "$d/mai
 run --dir "$d"
 expect 1 "ERROR \[dist.version\] wp-plugin-clean.php: Version: '1.0##\?error\]v' is not a version number" "a header value: ##[ is broken"
 expect_commands "BLOCKS: 0" "a header value: no line is a command"
+
+# ---------------------------------------------------------------------------
+# 7. A payload in a subdirectory of the repository: file= is the path from the
+#    repository root. The test runs in $tmp, which is no root unless named.
+# ---------------------------------------------------------------------------
+d="$(copy_clean)"; sub="${d#"$tmp"/}"
+: > "$d/includes/old.bak"
+GITHUB_ACTIONS=true GITHUB_WORKSPACE="$tmp" run --dir "$d"
+expect 1 "^::error file=$sub/includes/old\.bak,title=dist\.strays::stray file\$" "a payload in a subdirectory of GITHUB_WORKSPACE: file= from the repository root"
+GITHUB_ACTIONS=true GITHUB_WORKSPACE="$d" run --dir "$d"
+expect 1 '^::error file=includes/old\.bak,title=dist\.strays::stray file$' "a payload at the repository root: file= unchanged"
+GITHUB_ACTIONS=true GITHUB_WORKSPACE="$tmp/bin" run --dir "$d"
+expect 1 '^::error file=includes/old\.bak,title=dist\.strays::stray file$' "a payload outside GITHUB_WORKSPACE: the path in the payload"
+run --dir "$d"
+expect 1 '^ERROR \[dist\.strays\] includes/old\.bak: stray file$' "no root named: the current directory is not one"
+run --dir "$d" --repo-root "$tmp"
+expect 1 "^ERROR \[dist\.strays\] $sub/includes/old\.bak: stray file\$" "--repo-root, plain text"
+GITHUB_ACTIONS=true GITHUB_WORKSPACE="$d" run --dir "$d" --repo-root "$tmp"
+expect 1 "^::error file=$sub/includes/old\.bak,title=dist\.strays::" "--repo-root beats GITHUB_WORKSPACE"
+run --dir "$d" --repo-root "$tmp/bin"
+expect 2 '--repo-root .* does not hold ' "a --repo-root without the payload is exit 2"
+run --dir "$d" --repo-root "$tmp/no-such-dir"
+expect 2 '--repo-root is not a directory' "a missing --repo-root is exit 2"
+# A zip is no part of the repository: the path in the zip, wherever it lies.
+make_zip "$tmp/sub.zip" "$d"
+GITHUB_ACTIONS=true GITHUB_WORKSPACE="$tmp" run --zip "$tmp/sub.zip"
+expect 1 '^::error file=includes/old\.bak,title=dist\.strays::stray file$' "a zip in GITHUB_WORKSPACE: the path in the zip"
 
 if [[ $failures -gt 0 ]]; then
   echo "[ci_wp_verify_dist_test] $failures failure(s)" >&2
