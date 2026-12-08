@@ -167,12 +167,17 @@ if [[ -n "$zip" ]]; then
     [[ -n "$slug" ]] || slug="$(basename "$zip" .zip)"
   fi
 fi
-# ann <path in the payload>: the path a failure names, from the repository
-# root when --dir is a subdirectory of it (lib/guards.sh). A zip is no part
-# of the repository: its files keep their path in the zip.
+# fail_at <rule> <message> <path in the payload>: guards_fail, with the path
+# from the repository root when --dir is a subdirectory of it (lib/guards.sh).
+# A zip is no part of the repository: its files keep their path in the zip.
+# The x keeps a newline at the end of a file name through $( ).
 rel=""
 if [[ -z "$zip" ]]; then rel="$(guards_file_prefix "$root")" || exit 2; fi
-ann() { guards_repo_file "$rel" "$1"; }
+fail_at() {
+  local f="$3"
+  if [[ -n "$rel" ]]; then f="$(guards_repo_file "$rel" "$f"; printf x)"; f="${f%x}"; fi
+  guards_fail "$1" "$2" "$f"
+}
 [[ -n "$slug" ]] || slug="$(basename "$root")"
 # With a zip the slug is the name of its top-level directory.
 echo "Checking $(guards_clean "$([[ -n "$zip" ]] && echo "$zip" || echo "$root")" 0) (slug: $(guards_clean "$slug"))"
@@ -209,7 +214,7 @@ while IFS= read -r -d '' p; do
   for f in "${forbidden[@]}"; do
     # shellcheck disable=SC2053  # $f is a glob on purpose
     if [[ "$p" == $f ]]; then
-      guards_fail dist.forbidden "forbidden top-level entry ($f)" "$(ann "$p")"; break
+      fail_at dist.forbidden "forbidden top-level entry ($f)" "$p"; break
     fi
   done
 done < <(list_paths "$root" -maxdepth 1)
@@ -218,7 +223,7 @@ shopt -u nocasematch
 # and a newline splits the entry in the line-based manifest.
 while IFS= read -r -d '' p; do
   if [[ "$p" == *[[:cntrl:]]* ]]; then
-    guards_fail dist.forbidden "control character in a path name" "$(ann "$(printf '%s' "$p" | LC_ALL=C tr '[:cntrl:]' '?')")"
+    fail_at dist.forbidden "control character in a path name" "$(printf '%s' "$p" | LC_ALL=C tr '[:cntrl:]' '?')"
   fi
 done < <(list_paths "$root")
 guards_pass dist.forbidden
@@ -226,19 +231,19 @@ guards_pass dist.forbidden
 # ---------------------------------------------------------------- dotfiles
 # A dot-directory is reported once, not once per file inside it.
 while IFS= read -r -d '' p; do
-  guards_fail dist.dotfiles "dotfile in the payload" "$(ann "$p")"
+  fail_at dist.dotfiles "dotfile in the payload" "$p"
 done < <(list_paths "$root" -name '.*' -prune)
 guards_pass dist.dotfiles
 
 # ---------------------------------------------------------------- symlinks
 while IFS= read -r -d '' p; do
-  guards_fail dist.symlinks "symlink in the payload" "$(ann "$p")"
+  fail_at dist.symlinks "symlink in the payload" "$p"
 done < <(list_paths "$root" -type l)
 guards_pass dist.symlinks
 
 # ------------------------------------------------------------------ strays
 while IFS= read -r -d '' p; do
-  guards_fail dist.strays "stray file" "$(ann "$p")"
+  fail_at dist.strays "stray file" "$p"
 done < <(list_paths "$root" \( -name '*.log' -o -name '*.bak' -o -name '*~' -o -name '*.orig' \
   -o -name '*.rej' -o -name '*.test.js' -o -name .DS_Store -o -name Thumbs.db \) )
 guards_pass dist.strays
@@ -264,7 +269,7 @@ if [[ -z "$main_file" || ! -f "$root/$main_file" ]]; then
 fi
 [[ -n "$readme" ]] || guards_fail dist.required "readme.txt missing"
 for f in "${required[@]+"${required[@]}"}"; do
-  [[ -e "$root/$f" ]] || guards_fail dist.required "required file missing" "$(ann "$f")"
+  [[ -e "$root/$f" ]] || fail_at dist.required "required file missing" "$f"
 done
 guards_pass dist.required
 
@@ -283,16 +288,16 @@ if [[ -n "$main_file" && -f "$root/$main_file" && -n "$readme" ]]; then
   v="$(header_value "$root/$main_file" Version)"
   t="$(header_value "$root/$readme" 'Stable tag')"
   if [[ -z "$v" ]]; then
-    guards_fail dist.version "no Version: header" "$(ann "$main_file")"
+    fail_at dist.version "no Version: header" "$main_file"
   elif ! version_ok "$v"; then
-    guards_fail dist.version "Version: '$v' is not a version number" "$(ann "$main_file")"
+    fail_at dist.version "Version: '$v' is not a version number" "$main_file"
   fi
   if [[ -z "$t" ]]; then
-    guards_fail dist.version "no Stable tag: line" "$(ann "$readme")"
+    fail_at dist.version "no Stable tag: line" "$readme"
   elif [[ "$t" == trunk ]]; then
-    [[ "$allow_trunk" == true ]] || guards_fail dist.version "Stable tag: trunk (pass --allow-trunk to accept it)" "$(ann "$readme")"
+    [[ "$allow_trunk" == true ]] || fail_at dist.version "Stable tag: trunk (pass --allow-trunk to accept it)" "$readme"
   elif [[ -n "$v" && "$t" != "$v" ]]; then
-    guards_fail dist.version "Stable tag: $t does not match Version: $v in $main_file" "$(ann "$readme")"
+    fail_at dist.version "Stable tag: $t does not match Version: $v in $main_file" "$readme"
   fi
   guards_pass dist.version
 fi
@@ -327,14 +332,14 @@ fi
 if [[ $min_pot -gt 0 ]]; then
   pot="languages/$slug.pot"
   if [[ ! -f "$root/$pot" ]]; then
-    guards_fail dist.pot "translation template missing (--min-pot-strings $min_pot)" "$(ann "$pot")"
+    fail_at dist.pot "translation template missing (--min-pot-strings $min_pot)" "$pot"
   else
     # Every msgid except the header's empty one.
     count="$(grep -c '^msgid "..*"' "$root/$pot" || true)"
     count=$((count + $(grep -c '^msgid ""$' "$root/$pot" || true) - 1))
     [[ $count -ge 0 ]] || count=0
     if [[ $count -lt $min_pot ]]; then
-      guards_fail dist.pot "$count strings, fewer than --min-pot-strings $min_pot" "$(ann "$pot")"
+      fail_at dist.pot "$count strings, fewer than --min-pot-strings $min_pot" "$pot"
     fi
   fi
   guards_pass dist.pot
@@ -349,7 +354,7 @@ secret_hit() {
   if in_ci; then
     [[ "$secrets_found" == true ]] || guards_fail dist.secrets "credentials or sensitive data found in the payload (details are not printed in CI)"
   else
-    guards_fail dist.secrets "$2" "$(ann "$1")"
+    fail_at dist.secrets "$2" "$1"
   fi
   secrets_found=true
 }
@@ -392,7 +397,7 @@ if [[ "$secrets_level" != off ]]; then
         printf '%s\t%s\n' "$n" "$p" >> "$tmp/bstr.map"
       else
         rm -f -- "$tmp/bstr/$n.txt"
-        guards_fail dist.secrets "could not extract strings: credentials NOT checked" "$(ann "$p")"
+        fail_at dist.secrets "could not extract strings: credentials NOT checked" "$p"
       fi
     done < <(list_paths "$root" -type f; if [[ -n "$zip" ]]; then printf '%s\0' "$zip"; fi)
     if [[ "$("$gl" dir --help 2>&1)" != *--max-archive-depth* ]]; then
@@ -480,9 +485,9 @@ if [[ -n "$zip" && -n "$dir" ]]; then
     || { echo "ci_wp_verify_dist: awk failed comparing the file lists" >&2; exit 2; }
   while IFS=$'\t' read -r side l; do
     if [[ "$side" == z ]]; then
-      guards_fail dist.manifest "in the zip, not in --dir" "$(ann "$l")"
+      fail_at dist.manifest "in the zip, not in --dir" "$l"
     else
-      guards_fail dist.manifest "in --dir, not in the zip" "$(ann "$l")"
+      fail_at dist.manifest "in --dir, not in the zip" "$l"
     fi
   done < <(LC_ALL=C sort "$tmp/manifest.diff")
 fi

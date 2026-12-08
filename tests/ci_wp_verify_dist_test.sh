@@ -451,6 +451,13 @@ run --dir "$d" --repo-root "$tmp/bin"
 expect 2 '--repo-root .* does not hold ' "a --repo-root without the payload is exit 2"
 run --dir "$d" --repo-root "$tmp/no-such-dir"
 expect 2 '--repo-root is not a directory' "a missing --repo-root is exit 2"
+# A newline at the end of a file name is kept, with and without a root.
+: > "$d/includes/.t"$'\n'
+GITHUB_ACTIONS=true run --dir "$d"
+expect 1 '^::error file=includes/\.t%0A,title=dist\.dotfiles::' "a name that ends in a newline: kept"
+GITHUB_ACTIONS=true GITHUB_WORKSPACE="$tmp" run --dir "$d"
+expect 1 "^::error file=$sub/includes/\.t%0A,title=dist\.dotfiles::" "a name that ends in a newline, from the repository root: kept"
+rm -f -- "$d/includes/.t"$'\n'
 # A zip is no part of the repository: the path in the zip, wherever it lies.
 make_zip "$tmp/sub.zip" "$d"
 GITHUB_ACTIONS=true GITHUB_WORKSPACE="$tmp" run --zip "$tmp/sub.zip"
