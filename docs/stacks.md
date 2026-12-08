@@ -39,8 +39,10 @@ as before. `ci_gitleaks_report.sh` runs no tool and prints only its own lines.
 
 ## WordPress
 
-Four scripts cover a plugin: build the package, verify what it ships, run its
-PHPUnit suite, and run WordPress plugin-check against it. They run unchanged in CI and on a laptop.
+Ten scripts cover a plugin: build the package, verify what it ships, check
+its metadata, POT, version and block asset dependencies, run its PHPUnit
+suite, plugin-check and a smoke test, and bump its version. They run
+unchanged in CI and on a laptop.
 
 ### Arguments and file paths
 
