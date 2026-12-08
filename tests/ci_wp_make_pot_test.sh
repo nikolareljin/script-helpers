@@ -309,6 +309,12 @@ out="$(cd "$plugin" && STUB_STRINGS=0 GITHUB_ACTIONS=true GITHUB_WORKSPACE="$plu
 expect 1 '^::error file=languages/my-plugin.pot,title=pot.min-strings::' "CI: plugin at the repository root: the path in the plugin"
 STUB_STRINGS=0 GITHUB_ACTIONS=true run "${ARGS[@]}" --repo-root "$tmp"
 expect 1 '^::error file=my dir/my-plugin/languages/my-plugin.pot,title=pot.min-strings::' "CI: --repo-root names the root"
+# --dir through a symlink, --pot through the real name: the path as typed.
+ln -s "$plugin" "$tmp/my dir/plugin-link"
+out="$(cd "$tmp/my dir" && STUB_STRINGS=0 GITHUB_ACTIONS=true PATH="$tmp/wpbin:$BASE_PATH" "$BASH_BIN" "$SCRIPT" --slug my-plugin --name "My Plugin" \
+  --bugs-url https://example.com/issues --dir plugin-link --pot my-plugin/languages/my-plugin.pot 2>&1)"; rc=$?
+expect 1 '^::error file=my-plugin/languages/my-plugin.pot,title=pot.min-strings::' "CI: --pot outside the name of --dir: the path from the current directory"
+rm -f -- "$tmp/my dir/plugin-link"
 STUB_STRINGS=0 run "${ARGS[@]}" --repo-root "$tmp/wpbin"
 expect 2 '--repo-root .* does not hold ' "a --repo-root without the plugin is exit 2"
 run "${ARGS[@]}" --help

@@ -240,8 +240,12 @@ POT_NAME="$name" POT_BUGS="$bugs_url" awk '
 grep '^msgid ""$' "$tmp/new.pot" >/dev/null 2>&1 || die3 "wp i18n make-pot wrote no POT header"
 
 # The path a failure names: the POT's path from the repository root, or in
-# the plugin when the plugin is outside it.
-pot_rel="$(guards_repo_file "$rel" "${pot#"$dir"/}")"
+# the plugin when the plugin is outside it. A --pot given through another
+# name of --dir (a symlink) is named from the current directory, as typed.
+case "$pot" in
+  "$dir"/*) pot_rel="$(guards_repo_file "$rel" "${pot#"$dir"/}")" ;;
+  *) pot_rel="${pot#"$PWD"/}" ;;
+esac
 
 # -------------------------------------------------------------- min-strings
 # Every msgid except the header's empty one (msgid_plural is not a string).
