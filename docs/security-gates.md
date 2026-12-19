@@ -920,41 +920,49 @@ GitHub CLI command before the real CLI sends them. The CI installer puts this
 wrapper first on `GITHUB_PATH`; interactive and server-generated publication
 bodies are refused.
 
-Every command has its arguments checked, except in the `auth`, `completion`,
-`config`, `help`, `secret` and `version` groups: none of their subcommands
-sends the caller's text to GitHub, and a secret value is meant to be one. A
-subcommand, alias or extension the wrapper does not know is checked,
-`gh extension exec` included.
+A command runs only when the wrapper lists it. An alias, an extension, or a
+subcommand it does not know is refused, and so are `gh alias set`,
+`gh alias import`, `gh extension exec`, `gh gist edit` and every `gh codespace`
+subcommand except `list`, `view`, `logs`, `stop`, `delete` and `rebuild`.
 
-A read-only command (`pr list`, `pr view`, `issue view`, `release download`,
-`repo clone`, `run view`, `extension list`, and the `search`, `browse`, `status`
-and `attestation` groups) has its arguments checked, a `--search` query for
-example, and then runs with its output shown as it comes. `gh codespace` runs
-only `list`, `view`, `logs`, `stop`, `delete` and `rebuild`; every other
-subcommand (`cp`, `ssh`, `ports`, `jupyter`, `code`, `create`, `edit`) is
-refused, because what it sends cannot be checked.
+| Kind | Commands | What happens |
+|---|---|---|
+| Unchecked | the `auth`, `completion`, `config`, `help`, `secret` and `version` groups | Runs as it is: none sends the caller's text, and a secret value is meant to be one |
+| Read-only | `pr list`, `pr view`, `issue view`, `release download`, `repo clone`, `run view`, `extension list`, and the `search`, `browse`, `status` and `attestation` groups | Arguments are checked (a `--search` query, for example); output is shown as it comes |
+| Sending | `api`, and the other subcommands of `pr`, `issue`, `release`, `gist`, `workflow`, `label`, `variable`, `repo`, `project`, `run`, `cache`, `ssh-key`, `gpg-key`, `discussion`, `agent-task`, `ruleset`, `extension` | Arguments and files are checked; output is captured and checked before it is shown |
 
-What is checked:
+What is checked in a sending command:
 
 | Input | Examples |
 |---|---|
 | Every argument | `--body`, `--title`, `--comment`, `--notes`, `--subject`, `--description`, `-f key=value` |
-| Files named by an option | `--body-file`, `--notes-file`, `-F` (outside `api` and `workflow run`), `--input`, `--attach`, `variable set --env-file` |
+| Files named by an option | `--body-file`, `--notes-file`, `-F` (outside `api` and `workflow run`), `--input`, `--attach`, `--from-file`, `variable set --env-file` |
 | Files named by a typed field | `api -F key=@file`, `workflow run -F key=@file` |
-| Operands that are files | `release create` and `release upload` assets, `gist create` files, `alias import` |
+| Operands that are files | `release create` and `release upload` assets, `gist create` files, the key of `ssh-key add`, `gpg-key add` and `repo deploy-key add` |
 | Standard input | `--body-file -`, `--notes-file -`, `--input -` |
 
-An option of the command group may come before the subcommand
-(`gh issue --repo owner/name create ...`); the subcommand is found the way gh
-finds it. Short options may be grouped (`-sF notes.md`) or hold their value
-(`-cText`). A raw field (`-f`, `--raw-field`) sends `@name` as text and names no
-file. A path that exists and is not a regular file (a pipe, a device such as
-`/dev/stdin`, a directory) is refused: it cannot be read once for the check and
-again, unchanged, by gh. Use `-` for standard input. Standard input that gh
-reads without an option naming it is not checked, so `workflow run --json` and
-`variable set` without `--body` or `--env-file` are refused. A command that is not
-read-only runs with its output captured, and the output is checked before it is
-shown.
+How a sending command must be written:
+
+- An option of the command group may come before the subcommand
+  (`gh issue --repo owner/name create ...`); the subcommand is found the way gh
+  finds it.
+- An option is `--long`, `--long=value`, `-x`, `-x value`, or `-xvalue` for
+  `-b`, `-t`, `-F`, `-R` (and `-n` in `release`, `-c` in `pr close`, `-f` for a
+  field, `-X`, `-H`, `-q` in `api`). Grouped short options (`-sd`, `-dF notes.md`)
+  and `-x=value` are refused: write `-s -d`.
+- `pr create`, `issue create`, `release create`, a comment and a review need a
+  body that is not empty (`--body`, `--notes` or a file), except
+  `pr review --approve`.
+- `--web`, `--editor`, `--fill`, `--template`, `--recover`, `--generate-notes`,
+  `--notes-from-tag` and their short forms (`-w`, `-e`, `-f`, `-T`) are refused
+  where they give the body; so are `repo create --source` and `--push`.
+- A value gh would read from standard input without an option naming it is
+  refused: `workflow run --json`, `variable set` without `--body` or
+  `--env-file`, `gist create` and `ssh-key add` without a file.
+- A path that exists and is not a regular file (a pipe, a device such as
+  `/dev/stdin`, a directory) is refused: it cannot be read once for the check
+  and again, unchanged, by gh. Use `-` for standard input.
+- A raw field (`-f`, `--raw-field`) sends `@name` as text and names no file.
 
 `scripts/security_notice.sh` supplies the shared failure message. It accepts a
 checker name and optional local report path, uses `SH_SECURITY_BRANCH` or GitHub

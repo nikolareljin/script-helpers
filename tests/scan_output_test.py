@@ -580,14 +580,39 @@ class PublicationTests(unittest.TestCase):
         bad = self.report().decode()
         report = self.base / "gitleaks.json"
         report.write_text("[]")
-        refused = [
-            # Options of the command group before the subcommand.
+        note = self.base / "notes.txt"
+        note.write_text("Ready for review.")
+        clean_env = self.base / "clean.env"
+        clean_env.write_text("NOTE=ready\n")
+        api = ["api", "repos/fixture/project/issues"]
+
+        def refused(group, attempts):
+            for args in attempts:
+                with self.subTest(refused=group, args=args[:4]):
+                    marker.unlink(missing_ok=True)
+                    proc = self.guarded_gh(gh, env, args, report_on_stdin=True)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertFalse(marker.exists())
+                    self.assertIn("check failed.", proc.stderr)
+                    self.assertNotIn(str(self.base), proc.stderr)
+
+        def sent(group, attempts):
+            for args in attempts:
+                with self.subTest(sent=group, args=args[:4]):
+                    marker.unlink(missing_ok=True)
+                    proc = self.guarded_gh(gh, env, args)
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    self.assertTrue(marker.exists())
+                    self.assertEqual(proc.stdout.strip(), "published")
+
+        refused("an option of the group before the subcommand", [
             ["issue", "--repo", "fixture/project", "create", "--title", "fixture", "--body", bad],
             ["issue", "--repo=fixture/project", "create", "--title", "fixture", "--body", bad],
             ["pr", "-R", "fixture/project", "comment", "1", "--body", bad],
             ["pr", "-Rfixture/project", "comment", "1", "--body", bad],
             ["pr", "-R", "fixture/project", "comment", "1", "--body-file", str(report)],
-            # Subcommands that take text and were not checked.
+        ])
+        refused("text and files of every sending subcommand", [
             ["pr", "close", "1", "--comment", bad],
             ["pr", "close", "1", "--comment=" + bad],
             ["issue", "close", "1", "-c" + bad],
@@ -595,7 +620,7 @@ class PublicationTests(unittest.TestCase):
             ["pr", "merge", "1", "--squash", "--body", bad],
             ["pr", "merge", "1", "--subject", bad],
             ["pr", "merge", "1", "--body-file", str(report)],
-            ["pr", "merge", "1", "-sF", str(report)],
+            ["pr", "merge", "1", "-F" + str(report)],
             ["pr", "new", "--title", "fixture", "--body", bad],
             ["pr", "revert", "1", "--body", bad],
             ["pr", "edit", "1", "--body", bad],
@@ -608,79 +633,85 @@ class PublicationTests(unittest.TestCase):
             ["label", "create", "fixture", "--description", bad],
             ["label", "edit", "fixture", "--name", bad],
             ["variable", "set", "FIXTURE", "--body", bad],
-            ["variable", "set", "FIXTURE"],
             ["variable", "set", "-f", str(report)],
             ["variable", "set", "--env-file", str(report)],
             ["workflow", "run", "fixture.yml", "-f", "note=" + bad],
             ["workflow", "run", "fixture.yml", "--raw-field", "note=" + bad],
             ["workflow", "run", "fixture.yml", "-F", "note=@" + str(report)],
-            # Standard input that gh would read itself is not checked: refused.
-            ["workflow", "run", "fixture.yml", "--json"],
-            ["api", "repos/fixture/project/issues", "-Fbody=@" + str(report)],
-            ["pr", "create", "--title", "fixture", "-dF", str(report)],
-            ["api", "repos/fixture/project/issues", "-q.ref", "-F", "body=@" + str(report)],
-            ["api", "repos/fixture/project/issues", "-iF", "body=@" + str(report)],
-            ["pr", "merge", "1", "-sF", "-"],
-            ["pr", "merge", "1", "-sb" + bad],
+            [*api, "-Fbody=@" + str(report)],
             ["repo", "create", "fixture", "--description", bad],
             ["repo", "edit", "--description", bad],
-            # A command this wrapper does not know: an alias, an extension, a new subcommand.
-            ["issue", "fixture-verb", "1", "--body", bad],
-            ["fixture-alias", "--body", bad],
-            ["fixture-alias", "-F", str(report)],
-            ["fixture-alias", "-f", "note=" + bad],
-            ["fixture-alias", "-F", "body=@" + str(report)],
-            ["alias", "set", "fixture", bad],
-            ["alias", "import", str(report)],
-        ]
-        for args in refused:
-            with self.subTest(refused=args[:3]):
-                marker.unlink(missing_ok=True)
-                proc = self.guarded_gh(gh, env, args, report_on_stdin=True)
-                self.assertEqual(proc.returncode, 1)
-                self.assertFalse(marker.exists())
-                self.assertIn("check failed.", proc.stderr)
-                self.assertNotIn(str(self.base), proc.stderr)
-        note = self.base / "notes.txt"
-        note.write_text("Ready for review.")
-        clean_env = self.base / "clean.env"
-        clean_env.write_text("NOTE=ready\n")
-        sent = [
-            ["issue", "--repo", "fixture/project", "create", "--title", "fixture", "--body", "Ready for review."],
-            ["pr", "-R", "fixture/project", "comment", "1", "--body", "Ready for review."],
-            ["pr", "close", "1", "--comment", "Replaced by a later change."],
-            ["pr", "close", "1"],
-            ["issue", "close", "1", "-cDone."],
-            ["issue", "close", "1", "-cFixed. " + "Long text is not a file name. " * 20],
-            ["fixture-alias", "-F", "Long text is not a file name. " * 20],
-            ["pr", "merge", "1", "--squash", "--body", "Ready for review."],
-            ["pr", "merge", "1", "--auto", "--squash"],
+            ["repo", "deploy-key", "add", str(report)],
+            ["ssh-key", "add", str(report)],
+            ["agent-task", "create", "--from-file", str(report)],
+            ["discussion", "create", "--title", "fixture", "--body", bad],
+            ["run", "rerun", "1", "--job", bad],
+        ])
+        # The rest is refused for its shape; the text and the files are clean.
+        refused("grouped short options and -x=value", [
             ["pr", "merge", "1", "-sF", str(note)],
-            ["pr", "ready", "1"],
-            ["pr", "review", "1", "--comment", "--body-file", str(note)],
-            ["release", "edit", "fixture", "--notes", "Ready for review."],
-            ["release", "create", "fixture", "-d", str(note), "--notes", "Ready."],
-            ["label", "create", "fixture", "--description", "Needs a second look", "-f"],
-            ["variable", "set", "FIXTURE", "--body", "ready"],
-            ["variable", "set", "-f", str(clean_env)],
-            ["workflow", "run", "fixture.yml", "-f", "note=ready", "-F", "text=@" + str(note)],
-            ["workflow", "run", "fixture.yml"],
-            # A raw field sends "@name" as text; it names no file.
-            ["api", "repos/fixture/project/issues", "-f", "body=@fixture please look"],
-            ["api", "repos/fixture/project/git/ref/heads/main", "-q.ref"],
-            ["repo", "create", "fixture", "--template", "fixture/base", "--description", "Fixture"],
-            ["fixture-alias", "1", "--body", "Ready for review."],
-            ["fixture-alias", "-F", "body=ready"],
-        ]
-        for args in sent:
-            with self.subTest(sent=args[:3]):
-                marker.unlink(missing_ok=True)
-                proc = self.guarded_gh(gh, env, args)
-                self.assertEqual(proc.returncode, 0, proc.stderr)
-                self.assertTrue(marker.exists())
-                self.assertEqual(proc.stdout.strip(), "published")
+            ["pr", "merge", "1", "-sd"],
+            ["pr", "create", "--title", "fixture", "-dF", str(note)],
+            ["pr", "create", "--title", "fixture", "-db", "Ready."],
+            ["pr", "create", "--title", "fixture", "-lbFn"],
+            ["pr", "comment", "1", "-F=" + str(note)],
+            ["pr", "comment", "1", "-b=Ready."],
+            [*api, "-F=body=@" + str(note)],
+            [*api, "-iF", "body=@" + str(note)],
+        ])
+        refused("no value to check, or one gh reads from standard input", [
+            ["pr", "create", "--title", "fixture", "--body", ""],
+            ["pr", "create", "--title", "fixture", "--body="],
+            ["pr", "comment", "1", "--body-file"],
+            ["variable", "set", "FIXTURE"],
+            ["variable", "set", "FIXTURE", "--body", ""],
+            ["variable", "set", "FIXTURE", "-e", "production"],
+            ["variable", "set", "FIXTURE", "-eproduction"],
+            ["workflow", "run", "fixture.yml", "--json"],
+            ["gist", "create"],
+            ["gist", "create", "-"],
+            ["gist", "create", "-d", "Fixture"],
+            ["ssh-key", "add", "--title", "fixture"],
+            ["agent-task", "create"],
+            ["release", "upload", "fixture", "-"],
+            [*api, "-F", "body=@-"],
+        ])
+        refused("a command that is not listed", [
+            ["fixture-alias"],
+            ["fixture-alias", "--body", "Ready."],
+            ["co", "1"],
+            ["alias", "set", "fixture", "pr list"],
+            ["alias", "import", str(note)],
+            ["extension", "exec", "fixture", "ready"],
+            ["ext", "exec", "fixture"],
+            ["extension", "search", "fixture"],
+            ["issue", "fixture-verb", "1"],
+            ["gist", "edit", "fixture"],
+            ["pr"],
+            ["codespace"],
+            ["codespace", "create", "--display-name", "fixture"],
+            ["codespace", "edit", "--display-name", "fixture"],
+            ["codespace", "cp", str(note), "remote:"],
+            ["codespace", "ports", "forward", "80:80"],
+            ["codespace", "jupyter"],
+            ["codespace", "fixture-verb"],
+            ["cs", "ssh"],
+            ["cs", "code"],
+        ])
+        refused("a body from a browser, an editor, a template or the commits", [
+            ["pr", "create", "--title", "fixture", "--body", "Ready.", "-w"],
+            ["pr", "create", "--title", "fixture", "--body", "Ready.", "-f"],
+            ["pr", "create", "--title", "fixture", "--body", "Ready.", "-T", str(note)],
+            ["pr", "comment", "1", "--body", "Ready.", "-e"],
+            ["issue", "create", "--title", "fixture", "--body", "Ready.", "-T", "bug.md"],
+            ["issue", "comment", "1", "--body", "Ready.", "--editor"],
+            ["issue", "comment", "1", "--body", "Ready.", "--web=false"],
+            ["gist", "create", str(note), "-w"],
+            ["repo", "create", "fixture", "--source", str(self.base), "--push"],
+            ["repo", "new", "fixture", "-s", str(self.base)],
+        ])
         # A path that exists and is not a regular file cannot be read here and
-        # again by gh: refused, also where an option only may name a file.
+        # again, unchanged, by gh.
         special = [self.base]
         if hasattr(os, "mkfifo"):
             special.append(self.base / "pipe")
@@ -688,68 +719,85 @@ class PublicationTests(unittest.TestCase):
         if os.path.exists("/dev/stdin"):
             special.append(Path("/dev/stdin"))
         for path in special:
-            for args in (
-                ["fixture-alias", "-F", str(path)],
-                ["fixture-alias", "-F", "body=@" + str(path)],
-                ["pr", "merge", "1", "-sF", str(path)],
-                ["pr", "merge", "1", "-sF" + str(path)],
-                ["pr", "comment", "1", "--body-file", str(path)],
-                ["api", "repos/fixture/project/issues", "--input", str(path)],
-                ["api", "repos/fixture/project/issues", "-F", "body=@" + str(path)],
+            refused("not a regular file: " + path.name, [
+                ["pr", "merge", "1", "--body-file", str(path)],
+                ["pr", "comment", "1", "-F", str(path)],
+                ["pr", "comment", "1", "-F" + str(path)],
+                [*api, "--input", str(path)],
+                [*api, "-F", "body=@" + str(path)],
                 ["release", "edit", "fixture", "--notes-file", str(path)],
+                ["release", "upload", "fixture", str(path)],
                 ["gist", "create", str(path)],
-            ):
-                with self.subTest(special=path.name, args=args[:3]):
-                    marker.unlink(missing_ok=True)
-                    proc = self.guarded_gh(gh, env, args, report_on_stdin=True)
-                    self.assertEqual(proc.returncode, 1)
-                    self.assertFalse(marker.exists())
-        # Every group but auth, completion, config, help, secret and version has
-        # its arguments checked, the read-only subcommands too. A codespace
-        # subcommand that is not read-only is refused whatever it carries.
-        for args in (
-            ["extension", "exec", "fixture", "--body", bad],
-            ["ext", "exec", "fixture", "-F", str(report)],
-            ["extension", "search", bad],
-            ["extensions", "browse", bad],
-            ["ruleset", "check", bad],
-            ["rs", "check", bad],
-            ["run", "rerun", "1", "--body", bad],
+                ["variable", "set", "-f", str(path)],
+            ])
+        refused("what a read-only command sends", [
             ["search", "issues", bad],
             ["pr", "list", "--search", bad],
+            ["pr", "list", "--search=" + bad],
+            ["pr", "list", "-S" + bad],
             ["issue", "view", bad],
             ["browse", bad],
+            ["ruleset", "check", bad],
+            ["rs", "check", bad],
             ["attestation", "verify", "fixture", "--owner", bad],
             ["codespace", "list", "--repo", bad],
-            ["codespace", "create", "--display-name", "fixture"],
-            ["codespace", "edit", "--display-name", "fixture"],
-            ["codespace", "cp", str(note), "remote:"],
-            ["codespace", "ports", "forward", "80:80"],
-            ["codespace", "jupyter"],
-            ["codespace", "fixture-verb"],
-            ["codespace"],
-            ["cs", "ssh"],
-            ["cs", "code"],
-        ):
-            with self.subTest(group=args[:2]):
-                marker.unlink(missing_ok=True)
-                proc = self.guarded_gh(gh, env, args, report_on_stdin=True)
-                self.assertEqual(proc.returncode, 1)
-                self.assertFalse(marker.exists())
-                self.assertIn("check failed.", proc.stderr)
-        for args in (
-            ["extension", "exec", "fixture", "ready"],
-            ["extension", "search", "fixture"],
-            ["ruleset", "check", "main"],
-            ["run", "rerun", "1"],
+        ])
+        sent("sending commands", [
+            ["issue", "--repo", "fixture/project", "create", "--title", "fixture", "--body", "Ready for review."],
+            ["pr", "-R", "fixture/project", "comment", "1", "--body", "Ready for review."],
+            ["pr", "-Rfixture/project", "comment", "1", "-bReady for review."],
+            ["pr", "close", "1", "--comment", "Replaced by a later change."],
+            ["pr", "close", "1"],
+            ["pr", "close", "1", "-d"],
+            ["issue", "close", "1", "-cDone."],
+            ["pr", "merge", "1", "--squash", "--body", "Ready for review."],
+            ["pr", "merge", "1", "--auto", "--squash", "--match-head-commit", "0123abc"],
+            ["pr", "merge", "1", "-s", "-d", "-F", str(note)],
+            ["pr", "merge", "1", "-F" + str(note)],
+            ["pr", "ready", "1"],
+            ["pr", "review", "1", "--comment", "--body-file", str(note)],
+            ["pr", "review", "1", "--approve"],
+            # A value may start with a dash or name an option.
+            ["pr", "create", "--title", "fixture", "--body", "- one\n- two"],
+            ["pr", "comment", "1", "--body", "--web is an option"],
+            ["issue", "create", "--title", "-w", "--body", "Ready."],
+            ["release", "edit", "fixture", "--notes", "Ready for review."],
+            ["release", "create", "fixture", "-d", str(note), "--notes", "Ready."],
+            ["release", "create", "fixture", "--target", "main", "--title", "Fixture 1", "-nReady.", str(note) + "#Notes"],
+            ["release", "upload", "fixture", str(note), "--clobber"],
+            ["label", "create", "fixture", "--description", "Needs a second look", "-f"],
+            ["label", "create", "fixture", "-c", "ff0000", "-d", "Needs a second look"],
+            ["variable", "set", "FIXTURE", "--body", "ready"],
+            ["variable", "set", "FIXTURE", "-e", "production", "-b", "ready"],
+            ["variable", "set", "-f", str(clean_env)],
+            ["workflow", "run", "fixture.yml", "--ref", "main", "-f", "note=ready", "-F", "text=@" + str(note)],
+            ["workflow", "run", "fixture.yml"],
+            # A raw field sends "@name" as text; it names no file.
+            [*api, "-f", "body=@fixture please look"],
+            ["api", "-X", "POST", "repos/fixture/project/issues", "-f", "title=fixture", "-H", "Accept: application/json", "--jq", ".number"],
+            ["api", "repos/fixture/project/issues", "-XPOST", "-ftitle=fixture", "-i", "--paginate"],
+            ["repo", "create", "fixture", "--template", "fixture/base", "--description", "Fixture", "--private"],
+            ["repo", "deploy-key", "add", str(note), "--title", "fixture", "-w"],
+            ["repo", "deploy-key", "delete", "1"],
+            ["gist", "create", str(note), "-d", "Fixture"],
+            ["ssh-key", "add", str(note), "--title", "fixture"],
+            ["run", "rerun", "1", "--failed"],
             ["cache", "delete", "1"],
+            ["alias", "delete", "fixture"],
+            ["agent-task", "create", "Update the fixture"],
+            ["extension", "install", "fixture/gh-fixture"],
+        ])
+        sent("read-only commands, with --web, --template and grouped options", [
             ["search", "issues", "fixture"],
             ["pr", "list", "--search", "fixture"],
             ["pr", "-R", "fixture/project", "view", "1"],
-            # A read-only command keeps --web and --template, and a last option needs no value.
             ["pr", "view", "1", "--web"],
             ["pr", "list", "--json", "title", "--template", "{{range .}}{{.title}}{{end}}"],
+            ["pr", "list", "-L5"],
+            ["pr", "checkout", "1"],
+            ["pr", "co", "1"],
             ["browse", "-n"],
+            ["ruleset", "view", "1"],
             ["run", "list", "-b", "main"],
             ["extension", "list"],
             ["codespace", "list"],
@@ -758,16 +806,12 @@ class PublicationTests(unittest.TestCase):
             ["codespace", "rebuild"],
             ["cs", "view"],
             ["cs", "stop"],
-            # Never checked: a secret value is meant to be one.
+        ])
+        sent("groups that are never checked: a secret value is meant to be one", [
             ["secret", "set", "FIXTURE", "--body", bad],
             ["auth", "status"],
-        ):
-            with self.subTest(group_sent=args[:2]):
-                marker.unlink(missing_ok=True)
-                proc = self.guarded_gh(gh, env, args)
-                self.assertEqual(proc.returncode, 0, proc.stderr)
-                self.assertTrue(marker.exists())
-                self.assertEqual(proc.stdout.strip(), "published")
+            ["config", "get", "git_protocol"],
+        ])
 
 
 def load_checker():
