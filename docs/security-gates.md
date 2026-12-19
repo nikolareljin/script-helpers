@@ -915,9 +915,46 @@ remote-write credentials is required to close that separate bypass.
 `scripts/check_scan_output.py` implements the object and report parser;
 `scripts/local_security_report.py` allocates private local files.
 `scripts/publication-hook.sh` is the runner hook installed by the CI installer.
-`scripts/guard_gh.py` checks supported GitHub CLI bodies, input files and release
-assets before the real CLI sends them. The CI installer puts this wrapper first
-on `GITHUB_PATH`; interactive and server-generated publication bodies are refused.
+`scripts/guard_gh.py` checks the text, input files and release assets of a
+GitHub CLI command before the real CLI sends them. The CI installer puts this
+wrapper first on `GITHUB_PATH`; interactive and server-generated publication
+bodies are refused.
+
+Every command has its arguments checked, except in the `auth`, `completion`,
+`config`, `help`, `secret` and `version` groups: none of their subcommands
+sends the caller's text to GitHub, and a secret value is meant to be one. A
+subcommand, alias or extension the wrapper does not know is checked,
+`gh extension exec` included.
+
+A read-only command (`pr list`, `pr view`, `issue view`, `release download`,
+`repo clone`, `run view`, `extension list`, and the `search`, `browse`, `status`
+and `attestation` groups) has its arguments checked, a `--search` query for
+example, and then runs with its output shown as it comes. `gh codespace` runs
+only `list`, `view`, `logs`, `stop`, `delete` and `rebuild`; every other
+subcommand (`cp`, `ssh`, `ports`, `jupyter`, `code`, `create`, `edit`) is
+refused, because what it sends cannot be checked.
+
+What is checked:
+
+| Input | Examples |
+|---|---|
+| Every argument | `--body`, `--title`, `--comment`, `--notes`, `--subject`, `--description`, `-f key=value` |
+| Files named by an option | `--body-file`, `--notes-file`, `-F` (outside `api` and `workflow run`), `--input`, `--attach`, `variable set --env-file` |
+| Files named by a typed field | `api -F key=@file`, `workflow run -F key=@file` |
+| Operands that are files | `release create` and `release upload` assets, `gist create` files, `alias import` |
+| Standard input | `--body-file -`, `--notes-file -`, `--input -` |
+
+An option of the command group may come before the subcommand
+(`gh issue --repo owner/name create ...`); the subcommand is found the way gh
+finds it. Short options may be grouped (`-sF notes.md`) or hold their value
+(`-cText`). A raw field (`-f`, `--raw-field`) sends `@name` as text and names no
+file. A path that exists and is not a regular file (a pipe, a device such as
+`/dev/stdin`, a directory) is refused: it cannot be read once for the check and
+again, unchanged, by gh. Use `-` for standard input. Standard input that gh
+reads without an option naming it is not checked, so `workflow run --json` and
+`variable set` without `--body` or `--env-file` are refused. A command that is not
+read-only runs with its output captured, and the output is checked before it is
+shown.
 
 `scripts/security_notice.sh` supplies the shared failure message. It accepts a
 checker name and optional local report path, uses `SH_SECURITY_BRANCH` or GitHub

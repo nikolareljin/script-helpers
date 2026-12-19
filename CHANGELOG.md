@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Fixed
+
+- **The gh wrapper now scans text passed after global options and in `--comment`, merge bodies and workflow inputs.** `scripts/guard_gh.py` checks the arguments of every command except in the `auth`, `completion`, `config`, `help`, `secret` and `version` groups, so `pr close --comment`, `pr merge --body`, `workflow run -f`, `label create --description`, `variable set`, `repo create --description`, and a subcommand, alias or extension the wrapper does not know are checked too. The subcommand is found the way gh finds it, with `-R`/`--repo` before it. Also checked: files named by grouped short options (`-sF notes.md`) and by `-Fkey=@file` written as one argument, `pr review --attach`, `variable set --env-file`, `alias import`, a `release create` asset after `-d`. `workflow run --json` and `variable set` without `--body` or `--env-file` read standard input that is not checked and are refused. A path that exists and is not a regular file (a pipe, `/dev/stdin`, a directory) is refused wherever an option can name a file; `-` stays the way to pass standard input. `gh codespace` runs only `list`, `view`, `logs`, `stop`, `delete` and `rebuild`; its other subcommands are refused. A raw field (`-f body=@name ...`) is text and no longer refused as a missing file. A read-only command (`pr list`, `issue view`, `release download`, `gh search` and the like) has its arguments checked, a `--search` query for example, and its output shown as it comes; any other command runs with its output captured. Docs: `docs/security-gates.md`. Tests: `tests/scan_output_test.py` (fail without the fix).
+
 ## 2026-12-08 — v0.68.1
 
 ### Fixed

@@ -3087,7 +3087,7 @@ bash scripts/generate-android-keystore.sh ./release.jks
 
 ### `scripts/guard_gh.py`
 
-Validate supported gh publication payloads before the real CLI sends them.
+Validate gh publication payloads before the real CLI sends them.
 
 Exit codes: not in the header; the script has no explicit `exit`.
 

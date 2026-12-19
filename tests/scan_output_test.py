@@ -509,18 +509,7 @@ class PublicationTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_github_cli_refuses_payloads_before_calling_real_cli(self):
-        scanner = self.base / "credential-checker"
-        scanner.write_bytes(b"#!/bin/sh\nexit 0\n")
-        scanner.chmod(0o700)
-        gh = self.base / "real-gh"
-        marker = self.base / "sent"
-        gh.write_text("#!/usr/bin/env python3\nimport pathlib,os\npathlib.Path(os.environ['SENT']).touch()\nprint('published')\n")
-        gh.chmod(0o700)
-        if os.name == "nt":
-            script = gh.with_suffix(".py")
-            gh.rename(script)
-            gh = gh.with_suffix(".cmd")
-            gh.write_text('@echo off\n"' + sys.executable + '" "' + str(script) + '" %*\n')
+        gh, marker, env = self.fake_gh()
         report = self.base / "gitleaks.json"
         report.write_text("[]")
         payload = self.base / "payload.json"
@@ -530,7 +519,6 @@ class PublicationTests(unittest.TestCase):
             alias.symlink_to(report)
         except OSError:
             alias = report
-        env = {**self.env, "CI": "true", "GITLEAKS_BIN": str(scanner), "SENT": str(marker)}
         attempts = [
             ["pr", "create", "--title", "fixture", "--body", self.report().decode()],
             ["--repo", "fixture/project", "pr", "create", "--body", self.report().decode()],
@@ -549,20 +537,237 @@ class PublicationTests(unittest.TestCase):
         ]
         for args in attempts:
             with self.subTest(args=args[:2]):
-                proc = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/guard_gh.py"), str(gh), *args], env=env, input=self.report().decode(), capture_output=True, text=True)
+                proc = self.guarded_gh(gh, env, args, report_on_stdin=True)
                 self.assertEqual(proc.returncode, 1)
                 self.assertFalse(marker.exists())
                 self.assertIn("check failed.", proc.stderr)
                 self.assertIn("https://nikolareljin.github.io/leak-lock/", proc.stderr)
                 self.assertNotIn(str(self.base), proc.stderr)
-        proc = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/guard_gh.py"), str(gh), "pr", "create", "--title", "fixture", "--body", "Ready for review."], env=env, capture_output=True, text=True)
+        proc = self.guarded_gh(gh, env, ["pr", "create", "--title", "fixture", "--body", "Ready for review."])
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertTrue(marker.exists())
         safe_asset = self.base / "notes.txt"
         safe_asset.write_text("Ready for review.")
         for args in (["gist", "create", str(safe_asset)], ["pr", "review", "1", "--approve"]):
-            proc = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/guard_gh.py"), str(gh), *args], env=env, capture_output=True, text=True)
+            proc = self.guarded_gh(gh, env, args)
             self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def fake_gh(self):
+        scanner = self.base / "credential-checker"
+        scanner.write_bytes(b"#!/bin/sh\nexit 0\n")
+        scanner.chmod(0o700)
+        gh = self.base / "real-gh"
+        marker = self.base / "sent"
+        gh.write_text("#!/usr/bin/env python3\nimport pathlib,os\npathlib.Path(os.environ['SENT']).touch()\nprint('published')\n")
+        gh.chmod(0o700)
+        if os.name == "nt":
+            script = gh.with_suffix(".py")
+            gh.rename(script)
+            gh = gh.with_suffix(".cmd")
+            gh.write_text('@echo off\n"' + sys.executable + '" "' + str(script) + '" %*\n')
+        env = {**self.env, "CI": "true", "GITLEAKS_BIN": str(scanner), "SENT": str(marker)}
+        return gh, marker, env
+
+    def guarded_gh(self, gh, env, args, report_on_stdin=False):
+        if report_on_stdin:
+            proc = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/guard_gh.py"), str(gh), *args], env=env, input=self.report().decode(), capture_output=True, text=True)
+        else:
+            proc = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/guard_gh.py"), str(gh), *args], env=env, capture_output=True, text=True)
+        return proc
+
+    def test_github_cli_checks_text_in_every_sending_command(self):
+        gh, marker, env = self.fake_gh()
+        bad = self.report().decode()
+        report = self.base / "gitleaks.json"
+        report.write_text("[]")
+        refused = [
+            # Options of the command group before the subcommand.
+            ["issue", "--repo", "fixture/project", "create", "--title", "fixture", "--body", bad],
+            ["issue", "--repo=fixture/project", "create", "--title", "fixture", "--body", bad],
+            ["pr", "-R", "fixture/project", "comment", "1", "--body", bad],
+            ["pr", "-Rfixture/project", "comment", "1", "--body", bad],
+            ["pr", "-R", "fixture/project", "comment", "1", "--body-file", str(report)],
+            # Subcommands that take text and were not checked.
+            ["pr", "close", "1", "--comment", bad],
+            ["pr", "close", "1", "--comment=" + bad],
+            ["issue", "close", "1", "-c" + bad],
+            ["issue", "reopen", "1", "-c", bad],
+            ["pr", "merge", "1", "--squash", "--body", bad],
+            ["pr", "merge", "1", "--subject", bad],
+            ["pr", "merge", "1", "--body-file", str(report)],
+            ["pr", "merge", "1", "-sF", str(report)],
+            ["pr", "new", "--title", "fixture", "--body", bad],
+            ["pr", "revert", "1", "--body", bad],
+            ["pr", "edit", "1", "--body", bad],
+            ["issue", "edit", "1", "--title", bad],
+            ["pr", "review", "1", "--comment", "--body-file", str(report)],
+            ["pr", "review", "1", "--approve", "--attach", str(report) + "#fixture"],
+            ["release", "edit", "fixture", "--notes", bad],
+            ["release", "edit", "fixture", "-F", str(report)],
+            ["release", "create", "fixture", "-d", str(report), "--notes", "Ready."],
+            ["label", "create", "fixture", "--description", bad],
+            ["label", "edit", "fixture", "--name", bad],
+            ["variable", "set", "FIXTURE", "--body", bad],
+            ["variable", "set", "FIXTURE"],
+            ["variable", "set", "-f", str(report)],
+            ["variable", "set", "--env-file", str(report)],
+            ["workflow", "run", "fixture.yml", "-f", "note=" + bad],
+            ["workflow", "run", "fixture.yml", "--raw-field", "note=" + bad],
+            ["workflow", "run", "fixture.yml", "-F", "note=@" + str(report)],
+            # Standard input that gh would read itself is not checked: refused.
+            ["workflow", "run", "fixture.yml", "--json"],
+            ["api", "repos/fixture/project/issues", "-Fbody=@" + str(report)],
+            ["pr", "create", "--title", "fixture", "-dF", str(report)],
+            ["api", "repos/fixture/project/issues", "-q.ref", "-F", "body=@" + str(report)],
+            ["api", "repos/fixture/project/issues", "-iF", "body=@" + str(report)],
+            ["pr", "merge", "1", "-sF", "-"],
+            ["pr", "merge", "1", "-sb" + bad],
+            ["repo", "create", "fixture", "--description", bad],
+            ["repo", "edit", "--description", bad],
+            # A command this wrapper does not know: an alias, an extension, a new subcommand.
+            ["issue", "fixture-verb", "1", "--body", bad],
+            ["fixture-alias", "--body", bad],
+            ["fixture-alias", "-F", str(report)],
+            ["fixture-alias", "-f", "note=" + bad],
+            ["fixture-alias", "-F", "body=@" + str(report)],
+            ["alias", "set", "fixture", bad],
+            ["alias", "import", str(report)],
+        ]
+        for args in refused:
+            with self.subTest(refused=args[:3]):
+                marker.unlink(missing_ok=True)
+                proc = self.guarded_gh(gh, env, args, report_on_stdin=True)
+                self.assertEqual(proc.returncode, 1)
+                self.assertFalse(marker.exists())
+                self.assertIn("check failed.", proc.stderr)
+                self.assertNotIn(str(self.base), proc.stderr)
+        note = self.base / "notes.txt"
+        note.write_text("Ready for review.")
+        clean_env = self.base / "clean.env"
+        clean_env.write_text("NOTE=ready\n")
+        sent = [
+            ["issue", "--repo", "fixture/project", "create", "--title", "fixture", "--body", "Ready for review."],
+            ["pr", "-R", "fixture/project", "comment", "1", "--body", "Ready for review."],
+            ["pr", "close", "1", "--comment", "Replaced by a later change."],
+            ["pr", "close", "1"],
+            ["issue", "close", "1", "-cDone."],
+            ["issue", "close", "1", "-cFixed. " + "Long text is not a file name. " * 20],
+            ["fixture-alias", "-F", "Long text is not a file name. " * 20],
+            ["pr", "merge", "1", "--squash", "--body", "Ready for review."],
+            ["pr", "merge", "1", "--auto", "--squash"],
+            ["pr", "merge", "1", "-sF", str(note)],
+            ["pr", "ready", "1"],
+            ["pr", "review", "1", "--comment", "--body-file", str(note)],
+            ["release", "edit", "fixture", "--notes", "Ready for review."],
+            ["release", "create", "fixture", "-d", str(note), "--notes", "Ready."],
+            ["label", "create", "fixture", "--description", "Needs a second look", "-f"],
+            ["variable", "set", "FIXTURE", "--body", "ready"],
+            ["variable", "set", "-f", str(clean_env)],
+            ["workflow", "run", "fixture.yml", "-f", "note=ready", "-F", "text=@" + str(note)],
+            ["workflow", "run", "fixture.yml"],
+            # A raw field sends "@name" as text; it names no file.
+            ["api", "repos/fixture/project/issues", "-f", "body=@fixture please look"],
+            ["api", "repos/fixture/project/git/ref/heads/main", "-q.ref"],
+            ["repo", "create", "fixture", "--template", "fixture/base", "--description", "Fixture"],
+            ["fixture-alias", "1", "--body", "Ready for review."],
+            ["fixture-alias", "-F", "body=ready"],
+        ]
+        for args in sent:
+            with self.subTest(sent=args[:3]):
+                marker.unlink(missing_ok=True)
+                proc = self.guarded_gh(gh, env, args)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertTrue(marker.exists())
+                self.assertEqual(proc.stdout.strip(), "published")
+        # A path that exists and is not a regular file cannot be read here and
+        # again by gh: refused, also where an option only may name a file.
+        special = [self.base]
+        if hasattr(os, "mkfifo"):
+            special.append(self.base / "pipe")
+            os.mkfifo(special[-1])
+        if os.path.exists("/dev/stdin"):
+            special.append(Path("/dev/stdin"))
+        for path in special:
+            for args in (
+                ["fixture-alias", "-F", str(path)],
+                ["fixture-alias", "-F", "body=@" + str(path)],
+                ["pr", "merge", "1", "-sF", str(path)],
+                ["pr", "merge", "1", "-sF" + str(path)],
+                ["pr", "comment", "1", "--body-file", str(path)],
+                ["api", "repos/fixture/project/issues", "--input", str(path)],
+                ["api", "repos/fixture/project/issues", "-F", "body=@" + str(path)],
+                ["release", "edit", "fixture", "--notes-file", str(path)],
+                ["gist", "create", str(path)],
+            ):
+                with self.subTest(special=path.name, args=args[:3]):
+                    marker.unlink(missing_ok=True)
+                    proc = self.guarded_gh(gh, env, args, report_on_stdin=True)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertFalse(marker.exists())
+        # Every group but auth, completion, config, help, secret and version has
+        # its arguments checked, the read-only subcommands too. A codespace
+        # subcommand that is not read-only is refused whatever it carries.
+        for args in (
+            ["extension", "exec", "fixture", "--body", bad],
+            ["ext", "exec", "fixture", "-F", str(report)],
+            ["extension", "search", bad],
+            ["extensions", "browse", bad],
+            ["ruleset", "check", bad],
+            ["rs", "check", bad],
+            ["run", "rerun", "1", "--body", bad],
+            ["search", "issues", bad],
+            ["pr", "list", "--search", bad],
+            ["issue", "view", bad],
+            ["browse", bad],
+            ["attestation", "verify", "fixture", "--owner", bad],
+            ["codespace", "list", "--repo", bad],
+            ["codespace", "create", "--display-name", "fixture"],
+            ["codespace", "edit", "--display-name", "fixture"],
+            ["codespace", "cp", str(note), "remote:"],
+            ["codespace", "ports", "forward", "80:80"],
+            ["codespace", "jupyter"],
+            ["codespace", "fixture-verb"],
+            ["codespace"],
+            ["cs", "ssh"],
+            ["cs", "code"],
+        ):
+            with self.subTest(group=args[:2]):
+                marker.unlink(missing_ok=True)
+                proc = self.guarded_gh(gh, env, args, report_on_stdin=True)
+                self.assertEqual(proc.returncode, 1)
+                self.assertFalse(marker.exists())
+                self.assertIn("check failed.", proc.stderr)
+        for args in (
+            ["extension", "exec", "fixture", "ready"],
+            ["extension", "search", "fixture"],
+            ["ruleset", "check", "main"],
+            ["run", "rerun", "1"],
+            ["cache", "delete", "1"],
+            ["search", "issues", "fixture"],
+            ["pr", "list", "--search", "fixture"],
+            ["pr", "-R", "fixture/project", "view", "1"],
+            # A read-only command keeps --web and --template, and a last option needs no value.
+            ["pr", "view", "1", "--web"],
+            ["pr", "list", "--json", "title", "--template", "{{range .}}{{.title}}{{end}}"],
+            ["browse", "-n"],
+            ["run", "list", "-b", "main"],
+            ["extension", "list"],
+            ["codespace", "list"],
+            ["codespace", "logs", "-c", "fixture"],
+            ["codespace", "delete", "--all"],
+            ["codespace", "rebuild"],
+            ["cs", "view"],
+            ["cs", "stop"],
+            # Never checked: a secret value is meant to be one.
+            ["secret", "set", "FIXTURE", "--body", bad],
+            ["auth", "status"],
+        ):
+            with self.subTest(group_sent=args[:2]):
+                marker.unlink(missing_ok=True)
+                proc = self.guarded_gh(gh, env, args)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertTrue(marker.exists())
+                self.assertEqual(proc.stdout.strip(), "published")
 
 
 def load_checker():
