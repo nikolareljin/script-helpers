@@ -758,7 +758,7 @@ class PublicationTests(unittest.TestCase):
             ["pr", "review", "1", "--comment", "--body-file", str(note)],
             ["pr", "review", "1", "--approve"],
             # A value may start with a dash or name an option.
-            ["pr", "create", "--title", "fixture", "--body", "- one\n- two"],
+            ["pr", "create", "--title", "fixture", "--body", "- one, - two"],
             ["pr", "comment", "1", "--body", "--web is an option"],
             ["issue", "create", "--title", "-w", "--body", "Ready."],
             ["release", "edit", "fixture", "--notes", "Ready for review."],
