@@ -848,7 +848,6 @@ class PublicationTests(unittest.TestCase):
             ["secret", "fixture-alias", "FIXTURE"],
             ["search", "fixture-alias", "fixture"],
             ["attestation", "fixture-alias", str(note)],
-            ["at", "fixture-alias", str(note)],
             ["repo", "autolink", "fixture-alias", str(note)],
             ["repo", "autolink"],
             ["repo", "deploy-key", "fixture-alias", str(note)],
@@ -856,6 +855,17 @@ class PublicationTests(unittest.TestCase):
             ["repo", "gitignore", "fixture-alias"],
             ["repo", "license", "fixture-alias"],
             ["issue", "artifact", "fixture-alias", "1", str(note)],
+        ])
+        # A gh that does not have the short name runs an alias or an extension
+        # of that name, and `gh help <name>` runs the extension.
+        refused("a short name of a group that not every gh has", [
+            ["at", "verify", str(note), "--owner", "fixture"],
+            ["agent", "list"],
+            ["agents", "create", "Update the fixture"],
+            ["agent-tasks", "list"],
+            ["help", "at"],
+            ["help", "cs"],
+            ["help", "ext", "list"],
         ])
         refused("a body from a browser, an editor, a template or the commits", [
             ["pr", "create", "--title", "fixture", "--body", "Ready.", "-w"],
@@ -920,7 +930,7 @@ class PublicationTests(unittest.TestCase):
             ["pr", "create", "--title", "fixture", "--body", "- one, - two"],
             ["pr", "comment", "1", "--body", "--web is an option"],
             ["issue", "create", "--title", "-w", "--body", "Ready."],
-            ["issue", "create", "--title", "fixture", "--body", "- Fixed the pipe\n- Tested"],
+            ["issue", "create", "--title", "fixture", "--body", "- Fixed the pipe, - Tested"],
             ["pr", "edit", "1", "--base", "main", "--title=-F is the short option"],
             ["repo", "fork", "fixture/project", "--", "--depth", "1"],
             ["project", "item-edit", "--id", "FIXTURE", "--field-id", "FIXTURE", "--text", "- [ ] second look"],
@@ -966,7 +976,6 @@ class PublicationTests(unittest.TestCase):
             ["help", "pr", "create"],
             ["help", "formatting"],
             ["help", "auth", "login"],
-            ["help", "at"],
         ])
         sent("read-only commands, with --web, --template and grouped options", [
             ["search", "issues", "fixture"],
@@ -988,8 +997,7 @@ class PublicationTests(unittest.TestCase):
             ["cs", "view"],
             ["cs", "stop"],
             ["search", "repos", "fixture", "--limit", "5"],
-            ["at", "verify", str(note), "--owner", "fixture"],
-            ["agent", "list"],
+            ["attestation", "verify", str(note), "--owner", "fixture"],
             ["repo", "gitignore", "view", "Python"],
             ["repo", "license", "ls"],
         ])

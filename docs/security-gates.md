@@ -928,8 +928,10 @@ This holds inside every group, because gh runs an alias set inside a group
 (`gh auth <alias>`, `gh repo deploy-key <alias>`) like one at the top: `auth`,
 `config`, `secret`, `search`, `attestation`, `repo autolink`, `repo deploy-key`,
 `repo gitignore`, `repo license` and `issue artifact` run only the subcommands
-gh ships. The other names gh has for a group (`cs`, `rs`, `ext`, `at`, `agent`)
-are read as the group.
+gh ships. Of the short names gh has for a group, `cs`, `rs`, `ext` and
+`extensions` are read as the group; `at` and `agent` are refused, and
+`gh help` takes the full name only: a gh without the short name would run an
+alias or an extension of that name.
 `--help`, `-h` and `--version` run when they are the only argument. Before a
 command they are refused: gh still runs an alias after them, and reads `-h` as
 an option that takes the next argument (`repo create -h` is `--homepage`).

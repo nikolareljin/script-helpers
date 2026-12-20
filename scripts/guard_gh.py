@@ -15,11 +15,9 @@ BASH = shutil.which("bash") or "bash"
 # A command runs only when it is listed here; an alias, an extension or a
 # subcommand this file does not know is refused.
 #
-# Another name gh has for a group.
-FAMILY_ALIASES = {
-    "agent": "agent-task", "agents": "agent-task", "agent-tasks": "agent-task", "at": "attestation",
-    "cs": "codespace", "ext": "extension", "extensions": "extension", "rs": "ruleset",
-}
+# Another name gh has for a group. Only names as old as the group: a gh that
+# lacks a newer one (`at`, `agent`) runs an alias or an extension of that name.
+FAMILY_ALIASES = {"cs": "codespace", "ext": "extension", "extensions": "extension", "rs": "ruleset"}
 # Unchecked: none of these sends the caller's text to GitHub, and `secret`
 # and the `auth` token are values that are meant to be secret.
 UNCHECKED_FAMILIES = {"completion", "help", "version"}
@@ -160,8 +158,9 @@ def main():
     family = FAMILY_ALIASES.get(family, family)
     if family == "help":
         topic = args[command_start + 1:]
+        # The full name of a group only: see FAMILY_ALIASES.
         listed = UNCHECKED_FAMILIES | READ_FAMILIES | HELP_TOPICS | {"api"}
-        listed |= set(FAMILY_ALIASES) | set(UNCHECKED_VERBS) | set(READ_VERBS) | set(SEND_VERBS)
+        listed |= set(UNCHECKED_VERBS) | set(READ_VERBS) | set(SEND_VERBS)
         if any(word.startswith("-") for word in topic) or topic[:1] and topic[0] not in listed:
             return 1
     verb, verb_index = next_word(args, command_start + 1)
