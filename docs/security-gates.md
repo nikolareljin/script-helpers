@@ -949,7 +949,9 @@ What is checked in a sending command:
 The wrapper copies each of these files, and standard input, into a private
 directory, checks the copy and names the copy to gh, under the same file name,
 option and `#label`. A file that changes after the check is not what gh sends.
-gh gets no standard input of its own.
+gh gets no standard input of its own. The copies of one command need that much
+free space under `TMPDIR`, which the CI installer sets to a directory in the
+runner's temporary directory; they are removed when the command ends.
 
 How a sending command must be written:
 
