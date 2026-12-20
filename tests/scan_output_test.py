@@ -815,6 +815,48 @@ class PublicationTests(unittest.TestCase):
             ["cs", "ssh"],
             ["cs", "code"],
         ])
+        # gh hands what stands between a group and its subcommand to the
+        # subcommand: here the tag, a file and an option that names one.
+        refused("anything but a repository option before the subcommand", [
+            ["release", "--clobber", "fixture", "upload", str(note)],
+            ["gist", "--public", str(note), "create", str(note)],
+            ["release", "", "upload", "fixture", str(note)],
+            ["pr", "--body-file", str(note), "comment", "1"],
+            ["issue", "--title", "fixture", "create", "--body", "Ready."],
+        ])
+        # --base, --match-head-commit, -p and --label take a value, so gh reads
+        # the argument after the next one as an option of its own.
+        refused("a value or an operand written like an option that reads a file", [
+            ["pr", "edit", "1", "--base", "--title", "-F" + str(note)],
+            ["pr", "edit", "1", "--base", "--title", "--body-file=" + str(note)],
+            ["pr", "edit", "1", "--base", "--title", "--body-file", str(note)],
+            ["pr", "merge", "1", "--match-head-commit", "--subject", "-sF", str(note)],
+            ["pr", "merge", "1", "--match-head-commit", "--subject", "-sF" + str(note)],
+            ["pr", "edit", "1", "--base", "--", "-F" + str(note)],
+            ["pr", "edit", "1", "--base", "--", "--body-file", str(note)],
+            [*api, "-p", "-H", "-Fbody=@" + str(note)],
+            [*api, "-p", "-f", "--input=" + str(note)],
+            ["agent-task", "create", "--base", "-R", "--from-file", str(note)],
+            ["issue", "create", "--title", "fixture", "--label", "--body", "--template=" + str(note)],
+        ])
+        # gh runs an alias the user set inside a group, as it runs one at the top.
+        refused("a subcommand of a group that is not listed", [
+            ["auth", "fixture-alias", str(note)],
+            ["auth"],
+            ["auth", "--hostname", "status", "fixture-alias", str(note)],
+            ["config", "fixture-alias"],
+            ["secret", "fixture-alias", "FIXTURE"],
+            ["search", "fixture-alias", "fixture"],
+            ["attestation", "fixture-alias", str(note)],
+            ["at", "fixture-alias", str(note)],
+            ["repo", "autolink", "fixture-alias", str(note)],
+            ["repo", "autolink"],
+            ["repo", "deploy-key", "fixture-alias", str(note)],
+            ["repo", "deploy-key", "--title", "add", "fixture-alias", str(note)],
+            ["repo", "gitignore", "fixture-alias"],
+            ["repo", "license", "fixture-alias"],
+            ["issue", "artifact", "fixture-alias", "1", str(note)],
+        ])
         refused("a body from a browser, an editor, a template or the commits", [
             ["pr", "create", "--title", "fixture", "--body", "Ready.", "-w"],
             ["pr", "create", "--title", "fixture", "--body", "Ready.", "-f"],
@@ -878,6 +920,12 @@ class PublicationTests(unittest.TestCase):
             ["pr", "create", "--title", "fixture", "--body", "- one, - two"],
             ["pr", "comment", "1", "--body", "--web is an option"],
             ["issue", "create", "--title", "-w", "--body", "Ready."],
+            ["issue", "create", "--title", "fixture", "--body", "- Fixed the pipe\n- Tested"],
+            ["pr", "edit", "1", "--base", "main", "--title=-F is the short option"],
+            ["repo", "fork", "fixture/project", "--", "--depth", "1"],
+            ["project", "item-edit", "--id", "FIXTURE", "--field-id", "FIXTURE", "--text", "- [ ] second look"],
+            ["project", "item-edit", "--id", "FIXTURE", "--field", "Notes", "--value", "-w"],
+            ["project", "edit", "1", "--owner", "fixture", "--readme", "- Fixture board"],
             ["release", "edit", "fixture", "--notes", "Ready for review."],
             ["release", "create", "fixture", "-d", str(note), "--notes", "Ready."],
             ["release", "create", "fixture", "--target", "main", "--title", "Fixture 1", "-nReady.", str(note) + "#Notes"],
@@ -896,6 +944,9 @@ class PublicationTests(unittest.TestCase):
             ["repo", "create", "fixture", "--template", "fixture/base", "--description", "Fixture", "--private"],
             ["repo", "deploy-key", "add", str(note), "--title", "fixture", "-w"],
             ["repo", "deploy-key", "delete", "1"],
+            ["repo", "deploy-key", "ls"],
+            ["repo", "autolink", "view", "1"],
+            ["issue", "artifact", "list", "1"],
             ["gist", "create", str(note), "-d", "Fixture"],
             ["ssh-key", "add", str(note), "--title", "fixture"],
             ["run", "rerun", "1", "--failed"],
@@ -914,6 +965,8 @@ class PublicationTests(unittest.TestCase):
             ["help"],
             ["help", "pr", "create"],
             ["help", "formatting"],
+            ["help", "auth", "login"],
+            ["help", "at"],
         ])
         sent("read-only commands, with --web, --template and grouped options", [
             ["search", "issues", "fixture"],
@@ -934,11 +987,19 @@ class PublicationTests(unittest.TestCase):
             ["codespace", "rebuild"],
             ["cs", "view"],
             ["cs", "stop"],
+            ["search", "repos", "fixture", "--limit", "5"],
+            ["at", "verify", str(note), "--owner", "fixture"],
+            ["agent", "list"],
+            ["repo", "gitignore", "view", "Python"],
+            ["repo", "license", "ls"],
         ])
         sent("groups that are never checked: a secret value is meant to be one", [
             ["secret", "set", "FIXTURE", "--body", bad],
             ["auth", "status"],
+            ["auth", "--hostname", "github.com", "token"],
+            ["auth", "git-credential", "get"],
             ["config", "get", "git_protocol"],
+            ["secret", "ls"],
         ])
 
 

@@ -924,6 +924,12 @@ A command runs only when the wrapper lists it. An alias, an extension, or a
 subcommand it does not know is refused, and so are `gh alias set`,
 `gh alias import`, `gh extension exec`, `gh gist edit` and every `gh codespace`
 subcommand except `list`, `view`, `logs`, `stop`, `delete` and `rebuild`.
+This holds inside every group, because gh runs an alias set inside a group
+(`gh auth <alias>`, `gh repo deploy-key <alias>`) like one at the top: `auth`,
+`config`, `secret`, `search`, `attestation`, `repo autolink`, `repo deploy-key`,
+`repo gitignore`, `repo license` and `issue artifact` run only the subcommands
+gh ships. The other names gh has for a group (`cs`, `rs`, `ext`, `at`, `agent`)
+are read as the group.
 `--help`, `-h` and `--version` run when they are the only argument. Before a
 command they are refused: gh still runs an alias after them, and reads `-h` as
 an option that takes the next argument (`repo create -h` is `--homepage`).
@@ -932,8 +938,8 @@ an option that takes the next argument (`repo create -h` is `--homepage`).
 
 | Kind | Commands | What happens |
 |---|---|---|
-| Unchecked | the `auth`, `completion`, `config`, `help`, `secret` and `version` groups | Runs as it is: none sends the caller's text, and a secret value is meant to be one |
-| Read-only | `pr list`, `pr view`, `issue view`, `release download`, `repo clone`, `run view`, `extension list`, and the `search`, `browse`, `status` and `attestation` groups | Arguments are checked (a `--search` query, for example); output is shown as it comes |
+| Unchecked | `completion`, `help`, `version`, and the subcommands of `auth`, `config` and `secret` | Runs as it is: none sends the caller's text, and a secret value is meant to be one |
+| Read-only | `pr list`, `pr view`, `issue view`, `release download`, `repo clone`, `run view`, `extension list`, `browse`, `status`, and the subcommands of `search` and `attestation` | Arguments are checked (a `--search` query, for example); output is shown as it comes |
 | Sending | `api`, and the other subcommands of `pr`, `issue`, `release`, `gist`, `workflow`, `label`, `variable`, `repo`, `project`, `run`, `cache`, `ssh-key`, `gpg-key`, `discussion`, `agent-task`, `ruleset`, `extension` | Arguments and files are checked; output is captured and checked before it is shown |
 
 What is checked in a sending command:
@@ -955,13 +961,23 @@ runner's temporary directory; they are removed when the command ends.
 
 How a sending command must be written:
 
-- An option of the command group may come before the subcommand
-  (`gh issue --repo owner/name create ...`); the subcommand is found the way gh
-  finds it.
+- Only `-R`, `--repo` and `--hostname` may stand between a group and its
+  subcommand (`gh issue --repo owner/name create ...`). gh hands anything else
+  there to the subcommand as an option or an operand, so it is refused.
 - An option is `--long`, `--long=value`, `-x`, `-x value`, or `-xvalue` for
   `-b`, `-t`, `-F`, `-R` (and `-n` in `release`, `-c` in `pr close`, `-f` for a
   field, `-X`, `-H`, `-q` in `api`). Grouped short options (`-sd`, `-dF notes.md`)
   and `-x=value` are refused: write `-s -d`.
+- A value that starts with a dash may follow `--body`, `--title`, `--notes`,
+  `--subject`, `--description`, `--name`, `--comment`, `--text`, `--readme`
+  and `--value`. For any other option write it as `--option=value`
+  (`--label=-wontfix`).
+- A value that follows its option as an argument of its own, and an operand
+  after `--`, must not be written like an option that reads a file (`-Fnotes.md`,
+  `-sF`, `--body-file`, `--input=payload.json`, `--template`). gh takes it for
+  that option when the option before takes a value the wrapper does not list
+  (`pr edit --base`). Text that starts this way goes in `--body=...` or a body
+  file.
 - `pr create`, `issue create`, `release create`, a comment and a review need a
   body option (`--body`, `--notes` or a file), except `pr review --approve`
   and `comment --delete-last`.

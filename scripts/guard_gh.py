@@ -15,26 +15,36 @@ BASH = shutil.which("bash") or "bash"
 # A command runs only when it is listed here; an alias, an extension or a
 # subcommand this file does not know is refused.
 #
-# Unchecked: no subcommand of these groups sends the caller's text to GitHub,
-# and `secret` and the `auth` token are values that are meant to be secret.
-UNCHECKED_FAMILIES = {"auth", "completion", "config", "help", "secret", "version"}
+# Another name gh has for a group.
+FAMILY_ALIASES = {
+    "agent": "agent-task", "agents": "agent-task", "agent-tasks": "agent-task", "at": "attestation",
+    "cs": "codespace", "ext": "extension", "extensions": "extension", "rs": "ruleset",
+}
+# Unchecked: none of these sends the caller's text to GitHub, and `secret`
+# and the `auth` token are values that are meant to be secret.
+UNCHECKED_FAMILIES = {"completion", "help", "version"}
+# gh runs an alias the user set inside a group (`gh auth <alias>`), so a group
+# is unchecked for the subcommands listed here only.
+UNCHECKED_VERBS = {
+    "auth": {"git-credential", "login", "logout", "refresh", "setup-git", "status", "switch", "token"},
+    "config": {"clear-cache", "get", "list", "ls", "set"},
+    "secret": {"delete", "list", "ls", "remove", "set"},
+}
 # What `gh help` may name besides a command listed here. `gh help <extension>
 # <arguments>` runs the extension with those arguments.
 HELP_TOPICS = {"accessibility", "actions", "environment", "exit-codes", "formatting", "mintty", "reference", "telemetry"}
 # Read-only (and `codespace` stop, delete, rebuild, which take a name only):
 # what they send (a search query, a name) is checked, and their output is
 # GitHub's, shown as it comes.
-READ_FAMILIES = {"attestation", "browse", "search", "status"}
+READ_FAMILIES = {"browse", "status"}
 READ_VERBS = {
     "agent-task": {"list", "view"},
     "alias": {"list", "ls"},
+    "attestation": {"download", "inspect", "trusted-root", "verify"},
     "cache": {"list", "ls"},
     "codespace": {"list", "ls", "view", "logs", "stop", "delete", "rebuild"},
-    "cs": {"list", "ls", "view", "logs", "stop", "delete", "rebuild"},
     "discussion": {"list", "ls", "view"},
-    "ext": {"list", "ls"},
     "extension": {"list", "ls"},
-    "extensions": {"list", "ls"},
     "gist": {"list", "ls", "view", "clone"},
     "gpg-key": {"list", "ls"},
     "issue": {"list", "ls", "view", "status"},
@@ -44,9 +54,9 @@ READ_VERBS = {
     "project": {"list", "ls", "view", "field-list", "item-list"},
     "release": {"list", "ls", "view", "download", "verify", "verify-asset"},
     "repo": {"list", "ls", "view", "clone", "sync", "set-default", "read-dir", "read-file", "gitignore", "license"},
-    "rs": {"list", "ls", "view"},
     "ruleset": {"list", "ls", "view"},
     "run": {"list", "ls", "view", "watch", "download"},
+    "search": {"code", "commits", "issues", "prs", "repos"},
     "ssh-key": {"list", "ls"},
     "variable": {"list", "ls", "get"},
     "workflow": {"list", "ls", "view"},
@@ -61,9 +71,7 @@ SEND_VERBS = {
     "alias": {"delete"},
     "cache": {"delete"},
     "discussion": {"create", "comment", "edit"},
-    "ext": {"create", "install", "remove", "uninstall", "upgrade"},
     "extension": {"create", "install", "remove", "uninstall", "upgrade"},
-    "extensions": {"create", "install", "remove", "uninstall", "upgrade"},
     "gist": {"create", "new", "delete", "rename"},
     "gpg-key": {"add", "delete"},
     "issue": {
@@ -81,12 +89,19 @@ SEND_VERBS = {
     },
     "release": {"create", "new", "delete", "delete-asset", "edit", "upload"},
     "repo": {"create", "new", "archive", "autolink", "delete", "deploy-key", "edit", "fork", "rename", "unarchive"},
-    "rs": {"check"},
     "ruleset": {"check"},
     "run": {"cancel", "delete", "rerun"},
     "ssh-key": {"add", "delete"},
     "variable": {"delete", "remove", "set"},
     "workflow": {"disable", "enable", "run"},
+}
+# A listed subcommand that is a group itself: what may follow it.
+NESTED_VERBS = {
+    ("issue", "artifact"): {"create", "new", "delete", "download", "edit", "list", "ls", "view"},
+    ("repo", "autolink"): {"create", "new", "delete", "list", "ls", "view"},
+    ("repo", "deploy-key"): {"add", "delete", "list", "ls"},
+    ("repo", "gitignore"): {"list", "ls", "view"},
+    ("repo", "license"): {"list", "ls", "view"},
 }
 CREATE_VERBS = {"create", "new"}
 # The body would come from a browser, an editor, the server or the commits.
@@ -114,19 +129,22 @@ FILE_OPERAND_SUBCOMMANDS = {("repo", "deploy-key"): {"add"}, ("issue", "artifact
 
 
 def next_word(args, start):
-    """Find the next subcommand the way gh does: an option before it takes the
-    following argument as its value, unless it is --help or holds its value.
-    -h takes it too: a group has no such option, and `repo create` reads -h as
-    --homepage."""
+    """Find the next command or subcommand. Only a repository or host option
+    may stand before it. gh hands anything else there to the subcommand, as
+    an option or an operand (`gh release --clobber 1.0 upload notes.txt`), and
+    runs an alias after --help or -h, which takes the next argument as its
+    value. Return ("", len(args)) when there is none."""
     i = start
     while i < len(args):
         token = args[i]
-        if token == "--":
-            break
-        if token and not token.startswith("-"):
+        if token in {"-R", "--repo", "--hostname"}:
+            i += 2
+        elif token.startswith(("--repo=", "--hostname=")) or token.startswith("-R") and len(token) > 2:
+            i += 1
+        elif token and not token.startswith("-"):
             return token, i
-        takes_next = "=" not in token and token != "--help" and (token.startswith("--") or len(token) == 2)
-        i += 2 if takes_next else 1
+        else:
+            break
     return "", len(args)
 
 
@@ -138,27 +156,17 @@ def main():
     executable, *args = sys.argv[1:]
     if not args or args in (["--help"], ["-h"], ["--version"]):
         return subprocess.call([executable, *args])
-    command_start = 0
-    while command_start < len(args) and args[command_start].startswith("-"):
-        token = args[command_start]
-        if token in {"-R", "--repo", "--hostname"}:
-            command_start += 2
-        elif token.startswith(("--repo=", "--hostname=")) or token.startswith("-R") and len(token) > 2:
-            command_start += 1
-        else:
-            # --help or -h before a command still runs an alias, and -h takes
-            # the next argument as its value.
-            return 1
-    if command_start >= len(args):
-        return 1
-    family = args[command_start]
+    family, command_start = next_word(args, 0)
+    family = FAMILY_ALIASES.get(family, family)
     if family == "help":
         topic = args[command_start + 1:]
-        listed = UNCHECKED_FAMILIES | READ_FAMILIES | set(READ_VERBS) | set(SEND_VERBS) | HELP_TOPICS | {"api"}
+        listed = UNCHECKED_FAMILIES | READ_FAMILIES | HELP_TOPICS | {"api"}
+        listed |= set(FAMILY_ALIASES) | set(UNCHECKED_VERBS) | set(READ_VERBS) | set(SEND_VERBS)
         if any(word.startswith("-") for word in topic) or topic[:1] and topic[0] not in listed:
             return 1
     verb, verb_index = next_word(args, command_start + 1)
-    status = None if family in UNCHECKED_FAMILIES else check_and_send(executable, args, family, verb, verb_index)
+    unchecked = family in UNCHECKED_FAMILIES or verb in UNCHECKED_VERBS.get(family, ())
+    status = None if unchecked else check_and_send(executable, args, family, verb, verb_index)
     if status is None:
         return subprocess.call([executable, *args])
     return status
@@ -198,7 +206,11 @@ def sending_payload(args, family, verb, verb_index, temp):
     command = (family, verb)
     fields = family == "api" or command == ("workflow", "run")
     body_flags = {"--body", "-b", "--notes"}
-    text_flags = body_flags | {"--title", "-t", "--subject", "--description", "--desc", "--name", "-R", "--repo", "--hostname"}
+    # Options whose value is free text, so it may start with a dash.
+    text_flags = body_flags | {
+        "--title", "-t", "--subject", "--description", "--desc", "--name", "--text", "--readme", "--value",
+        "-R", "--repo", "--hostname",
+    }
     file_flags = {"--body-file", "--notes-file", "--input", "--attach", "--env-file", "--from-file"}
     field_flags = {"--field", "-F", "--raw-field", "-f"} if fields else set()
     refused = REFUSED_FLAGS | REFUSED_SHORT_FLAGS.get(family, set())
@@ -227,6 +239,19 @@ def sending_payload(args, family, verb, verb_index, temp):
         leading = None
     text_flags |= body_flags | operand_values
     value_flags = text_flags | file_flags | field_flags
+    # Options that make gh read a file. gh knows options that take a value and
+    # are not listed here (`pr edit --base`). After one of those gh reads the
+    # next argument as its value and the one after as a new option, so a value
+    # or an operand written like one of these is refused: `--title -Fnotes.md`.
+    reading = file_flags | {"--field", "-F", "--template", "-T", "--recover"}
+
+    def reads_file(token):
+        """Whether gh, taking the argument for options, could read a file: --body-file=x, -F, -sFx."""
+        if token.startswith("--"):
+            return token.partition("=")[0] in reading
+        # In `-sFx` gh reads each letter as an option until one takes a value.
+        letters = re.match("-[A-Za-z]*", token).group()[1:] if token.startswith("-") else ""
+        return any("-" + letter in reading for letter in letters)
     texts = args[:]
     files = []
     rewritten = args[:]
@@ -250,6 +275,8 @@ def sending_payload(args, family, verb, verb_index, temp):
     while i < len(args):
         token = args[i]
         if positional or token == "-" or not token.startswith("-"):
+            if positional and leading is None and reads_file(token):
+                return None
             if i > verb_index:
                 operands.append((i, token))
             i += 1
@@ -279,7 +306,7 @@ def sending_payload(args, family, verb, verb_index, temp):
         before = token[:len(token) - len(value)] if inline else ""
         if not inline:
             i += 1
-            if i >= len(args):
+            if i >= len(args) or reads_file(args[i]):
                 return None
             value = args[i]
         if flag in field_flags:
@@ -346,6 +373,8 @@ def check_and_send(executable, args, family, verb, verb_index):
     global TOOL_NAME
     read_only = family in READ_FAMILIES or verb in READ_VERBS.get(family, ())
     if not read_only and family != "api" and verb not in SEND_VERBS.get(family, ()):
+        return 1
+    if (family, verb) in NESTED_VERBS and next_word(args, verb_index + 1)[0] not in NESTED_VERBS[family, verb]:
         return 1
     checker = Path(__file__).with_name("check_publication.sh").as_posix()
     with tempfile.TemporaryDirectory(prefix="publication-") as temp:
