@@ -28,9 +28,14 @@ UNCHECKED_VERBS = {
     "config": {"clear-cache", "get", "list", "ls", "set"},
     "secret": {"delete", "list", "ls", "remove", "set"},
 }
-# What `gh help` may name besides a command listed here. `gh help <extension>
-# <arguments>` runs the extension with those arguments.
+# What `gh help` may name: a help topic, or a group every gh has. `gh help
+# <extension> <arguments>` runs the extension with those arguments, and a gh
+# without a newer group (`attestation`, `discussion`) may have one of that name.
 HELP_TOPICS = {"accessibility", "actions", "environment", "exit-codes", "formatting", "mintty", "reference", "telemetry"}
+HELP_GROUPS = {
+    "alias", "api", "auth", "browse", "codespace", "completion", "config", "extension", "gist", "gpg-key", "help",
+    "issue", "label", "pr", "release", "repo", "run", "search", "secret", "ssh-key", "status", "version", "workflow",
+}
 # Read-only (and `codespace` stop, delete, rebuild, which take a name only):
 # what they send (a search query, a name) is checked, and their output is
 # GitHub's, shown as it comes.
@@ -158,10 +163,7 @@ def main():
     family = FAMILY_ALIASES.get(family, family)
     if family == "help":
         topic = args[command_start + 1:]
-        # The full name of a group only: see FAMILY_ALIASES.
-        listed = UNCHECKED_FAMILIES | READ_FAMILIES | HELP_TOPICS | {"api"}
-        listed |= set(UNCHECKED_VERBS) | set(READ_VERBS) | set(SEND_VERBS)
-        if any(word.startswith("-") for word in topic) or topic[:1] and topic[0] not in listed:
+        if any(word.startswith("-") for word in topic) or topic[:1] and topic[0] not in HELP_TOPICS | HELP_GROUPS:
             return 1
     verb, verb_index = next_word(args, command_start + 1)
     unchecked = family in UNCHECKED_FAMILIES or verb in UNCHECKED_VERBS.get(family, ())

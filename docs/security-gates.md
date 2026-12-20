@@ -935,8 +935,10 @@ alias or an extension of that name.
 `--help`, `-h` and `--version` run when they are the only argument. Before a
 command they are refused: gh still runs an alias after them, and reads `-h` as
 an option that takes the next argument (`repo create -h` is `--homepage`).
-`gh help` takes a listed command or a help topic and no option:
-`gh help <extension> <arguments>` runs the extension.
+`gh help` takes a help topic or one of the groups every gh has (`pr`, `issue`,
+`release`, `repo`, `api`, `auth` and the like) and no option:
+`gh help <extension> <arguments>` runs the extension, and a gh without a newer
+group (`attestation`, `discussion`, `project`) may have one of that name.
 
 | Kind | Commands | What happens |
 |---|---|---|

@@ -867,6 +867,13 @@ class PublicationTests(unittest.TestCase):
             ["help", "cs"],
             ["help", "ext", "list"],
         ])
+        refused("help for a group that not every gh has", [
+            ["help", "agent-task"],
+            ["help", "discussion", "create"],
+            ["help", "attestation", "verify", str(note)],
+            ["help", "project", "item-create"],
+            ["help", "ruleset"],
+        ])
         refused("a body from a browser, an editor, a template or the commits", [
             ["pr", "create", "--title", "fixture", "--body", "Ready.", "-w"],
             ["pr", "create", "--title", "fixture", "--body", "Ready.", "-f"],
