@@ -768,6 +768,11 @@ class PublicationTests(unittest.TestCase):
             ["-h", "fixture", "fixture-alias", "ready"],
             ["--version", "fixture-alias", "ready"],
             ["--help", "pr", "list"],
+            # gh runs an extension that `gh help` names, with the arguments after it.
+            ["help", "fixture-extension", "upload", str(note)],
+            ["help", "fixture-alias"],
+            ["help", "--all", "fixture-extension"],
+            ["help", "-h", "pr", "fixture-extension"],
         ])
         refused("files of an issue artifact", [
             ["issue", "artifact", "create", "1", str(report)],
@@ -899,6 +904,9 @@ class PublicationTests(unittest.TestCase):
             ["issue", "comment", "1", "--delete-last", "--yes"],
             ["--version"],
             ["--help"],
+            ["help"],
+            ["help", "pr", "create"],
+            ["help", "formatting"],
         ])
         sent("read-only commands, with --web, --template and grouped options", [
             ["search", "issues", "fixture"],

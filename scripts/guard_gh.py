@@ -18,6 +18,9 @@ BASH = shutil.which("bash") or "bash"
 # Unchecked: no subcommand of these groups sends the caller's text to GitHub,
 # and `secret` and the `auth` token are values that are meant to be secret.
 UNCHECKED_FAMILIES = {"auth", "completion", "config", "help", "secret", "version"}
+# What `gh help` may name besides a command listed here. `gh help <extension>
+# <arguments>` runs the extension with those arguments.
+HELP_TOPICS = {"accessibility", "actions", "environment", "exit-codes", "formatting", "mintty", "reference", "telemetry"}
 # Read-only (and `codespace` stop, delete, rebuild, which take a name only):
 # what they send (a search query, a name) is checked, and their output is
 # GitHub's, shown as it comes.
@@ -149,6 +152,11 @@ def main():
     if command_start >= len(args):
         return 1
     family = args[command_start]
+    if family == "help":
+        topic = args[command_start + 1:]
+        listed = UNCHECKED_FAMILIES | READ_FAMILIES | set(READ_VERBS) | set(SEND_VERBS) | HELP_TOPICS | {"api"}
+        if any(word.startswith("-") for word in topic) or topic[:1] and topic[0] not in listed:
+            return 1
     verb, verb_index = next_word(args, command_start + 1)
     status = None if family in UNCHECKED_FAMILIES else check_and_send(executable, args, family, verb, verb_index)
     if status is None:

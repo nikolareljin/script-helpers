@@ -927,6 +927,8 @@ subcommand except `list`, `view`, `logs`, `stop`, `delete` and `rebuild`.
 `--help`, `-h` and `--version` run when they are the only argument. Before a
 command they are refused: gh still runs an alias after them, and reads `-h` as
 an option that takes the next argument (`repo create -h` is `--homepage`).
+`gh help` takes a listed command or a help topic and no option:
+`gh help <extension> <arguments>` runs the extension.
 
 | Kind | Commands | What happens |
 |---|---|---|
