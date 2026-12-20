@@ -924,6 +924,9 @@ A command runs only when the wrapper lists it. An alias, an extension, or a
 subcommand it does not know is refused, and so are `gh alias set`,
 `gh alias import`, `gh extension exec`, `gh gist edit` and every `gh codespace`
 subcommand except `list`, `view`, `logs`, `stop`, `delete` and `rebuild`.
+`--help`, `-h` and `--version` run when they are the only argument. Before a
+command they are refused: gh still runs an alias after them, and reads `-h` as
+an option that takes the next argument (`repo create -h` is `--homepage`).
 
 | Kind | Commands | What happens |
 |---|---|---|
@@ -938,8 +941,13 @@ What is checked in a sending command:
 | Every argument | `--body`, `--title`, `--comment`, `--notes`, `--subject`, `--description`, `-f key=value` |
 | Files named by an option | `--body-file`, `--notes-file`, `-F` (outside `api` and `workflow run`), `--input`, `--attach`, `--from-file`, `variable set --env-file` |
 | Files named by a typed field | `api -F key=@file`, `workflow run -F key=@file` |
-| Operands that are files | `release create` and `release upload` assets, `gist create` files, the key of `ssh-key add`, `gpg-key add` and `repo deploy-key add` |
+| Operands that are files | `release create` and `release upload` assets, `gist create` files, `issue artifact create` files, the key of `ssh-key add`, `gpg-key add` and `repo deploy-key add` |
 | Standard input | `--body-file -`, `--notes-file -`, `--input -` |
+
+The wrapper copies each of these files, and standard input, into a private
+directory, checks the copy and names the copy to gh, under the same file name,
+option and `#label`. A file that changes after the check is not what gh sends.
+gh gets no standard input of its own.
 
 How a sending command must be written:
 
@@ -951,17 +959,18 @@ How a sending command must be written:
   field, `-X`, `-H`, `-q` in `api`). Grouped short options (`-sd`, `-dF notes.md`)
   and `-x=value` are refused: write `-s -d`.
 - `pr create`, `issue create`, `release create`, a comment and a review need a
-  body that is not empty (`--body`, `--notes` or a file), except
-  `pr review --approve`.
+  body option (`--body`, `--notes` or a file), except `pr review --approve`
+  and `comment --delete-last`.
+  Its value may be empty (`--notes ""`): gh then asks for nothing.
 - `--web`, `--editor`, `--fill`, `--template`, `--recover`, `--generate-notes`,
   `--notes-from-tag` and their short forms (`-w`, `-e`, `-f`, `-T`) are refused
   where they give the body; so are `repo create --source` and `--push`.
 - A value gh would read from standard input without an option naming it is
-  refused: `workflow run --json`, `variable set` without `--body` or
-  `--env-file`, `gist create` and `ssh-key add` without a file.
-- A path that exists and is not a regular file (a pipe, a device such as
-  `/dev/stdin`, a directory) is refused: it cannot be read once for the check
-  and again, unchanged, by gh. Use `-` for standard input.
+  refused: `workflow run --json`, `variable set` without `--env-file` or a
+  `--body` that is not empty, `gist create` and `ssh-key add` without a file,
+  a typed field `key=@-`.
+- A path that is not a regular file (a pipe, a terminal, a directory) is
+  refused. Use `-` for standard input.
 - A raw field (`-f`, `--raw-field`) sends `@name` as text and names no file.
 
 `scripts/security_notice.sh` supplies the shared failure message. It accepts a

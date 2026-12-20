@@ -552,13 +552,13 @@ class PublicationTests(unittest.TestCase):
             proc = self.guarded_gh(gh, env, args)
             self.assertEqual(proc.returncode, 0, proc.stderr)
 
-    def fake_gh(self):
+    def fake_gh(self, source="import pathlib,os\npathlib.Path(os.environ['SENT']).touch()\nprint('published')\n"):
         scanner = self.base / "credential-checker"
         scanner.write_bytes(b"#!/bin/sh\nexit 0\n")
         scanner.chmod(0o700)
         gh = self.base / "real-gh"
         marker = self.base / "sent"
-        gh.write_text("#!/usr/bin/env python3\nimport pathlib,os\npathlib.Path(os.environ['SENT']).touch()\nprint('published')\n")
+        gh.write_text("#!/usr/bin/env python3\n" + source)
         gh.chmod(0o700)
         if os.name == "nt":
             script = gh.with_suffix(".py")
@@ -574,6 +574,91 @@ class PublicationTests(unittest.TestCase):
         else:
             proc = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/guard_gh.py"), str(gh), *args], env=env, capture_output=True, text=True)
         return proc
+
+    def test_github_cli_reads_only_what_was_checked(self):
+        # The stand-in changes the caller's file, as a writer would after the
+        # check, then records its arguments, the file they name and its
+        # standard input.
+        gh, record, env = self.fake_gh(
+            "import json,os,pathlib,sys\n"
+            "pathlib.Path(os.environ['ORIGINAL']).write_text(os.environ['CHANGED'])\n"
+            "found = ''\n"
+            "for arg in sys.argv[1:]:\n"
+            "    arg = arg.split('#')[0]\n"
+            "    for start in range(len(arg)):\n"
+            "        if arg[start:start + 1] not in '-=@' and os.path.isfile(arg[start:]):\n"
+            "            found = pathlib.Path(arg[start:]).read_text()\n"
+            "            break\n"
+            "stdin = sys.stdin.read() if os.environ.get('READ_STDIN') else ''\n"
+            "pathlib.Path(os.environ['SENT']).write_text(json.dumps({'argv': sys.argv[1:], 'file': found, 'stdin': stdin}))\n"
+            "print('published')\n"
+        )
+        note = self.base / "notes.txt"
+        link = self.base / "linked.txt"
+        try:
+            link.symlink_to(note)
+        except OSError:
+            link = note
+        env = {**env, "ORIGINAL": str(note), "CHANGED": self.report().decode()}
+        api = ["api", "repos/fixture/project/issues"]
+        for args in (
+            ["pr", "comment", "1", "--body-file", str(note)],
+            ["pr", "comment", "1", "-F" + str(note)],
+            ["release", "edit", "fixture", "--notes-file=" + str(note)],
+            [*api, "--input", str(note)],
+            [*api, "-F", "body=@" + str(note)],
+            [*api, "--field=body=@" + str(note)],
+            ["workflow", "run", "fixture.yml", "-Fnote=@" + str(note)],
+            ["pr", "review", "1", "--approve", "--attach", str(note) + "#fixture"],
+            ["release", "upload", "fixture", str(note) + "#Notes"],
+            ["release", "create", "fixture", "--notes", "Ready.", "--", str(note)],
+            ["gist", "create", str(link)],
+            ["issue", "artifact", "create", "1", str(note) + "#Notes"],
+            ["ssh-key", "add", str(note)],
+            ["variable", "set", "--env-file", str(link)],
+        ):
+            with self.subTest(copy=args[:3]):
+                note.write_text("Ready for review.")
+                record.unlink(missing_ok=True)
+                proc = self.guarded_gh(gh, env, args)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                sent = json.loads(record.read_text())
+                self.assertEqual(sent["file"], "Ready for review.")
+                # Same name, same option and label; another directory.
+                self.assertEqual(len(sent["argv"]), len(args))
+                changed = [(old, new) for old, new in zip(args, sent["argv"]) if old != new]
+                self.assertEqual(len(changed), 1)
+                old, new = changed[0]
+                named = link if str(link) in old else note
+                before, after = old.split(str(named), 1)
+                self.assertTrue(new.startswith(before) and new.endswith(named.name + after), new)
+                self.assertNotIn(str(self.base), new)
+        # gh gets no standard input of its own: only the checked copy an option names.
+        note.write_text("Ready for review.")
+        env["READ_STDIN"] = "1"
+        for args in ([*api, "-f", "title=fixture"], ["pr", "merge", "1", "--squash"], ["variable", "set", "FIXTURE", "--body", "ready"]):
+            with self.subTest(stdin=args[:2]):
+                record.unlink(missing_ok=True)
+                proc = self.guarded_gh(gh, env, args, report_on_stdin=True)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(json.loads(record.read_text())["stdin"], "")
+        # Standard input an option names: the copy of it, and nothing after.
+        with mock.patch.object(self, "report", return_value=b"Ready for the release."):
+            for args in (["pr", "comment", "1", "--body-file", "-"], [*api, "--input=-"]):
+                with self.subTest(stdin=args[:2]):
+                    record.unlink(missing_ok=True)
+                    proc = self.guarded_gh(gh, env, args, report_on_stdin=True)
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    sent = json.loads(record.read_text())
+                    self.assertEqual((sent["file"], sent["stdin"]), ("Ready for the release.", ""))
+
+    @unittest.skipIf(os.name == "nt", "an argument there is text, never bytes")
+    def test_github_cli_checks_an_argument_that_is_not_utf8(self):
+        # A byte the locale's encoding does not have, as in a Latin-1 file name.
+        gh, marker, env = self.fake_gh()
+        proc = self.guarded_gh(gh, env, ["issue", "create", "--title", "caf\udce9 menu", "--body", "Ready."])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(marker.exists())
 
     def test_github_cli_checks_text_in_every_sending_command(self):
         gh, marker, env = self.fake_gh()
@@ -660,8 +745,6 @@ class PublicationTests(unittest.TestCase):
             [*api, "-iF", "body=@" + str(note)],
         ])
         refused("no value to check, or one gh reads from standard input", [
-            ["pr", "create", "--title", "fixture", "--body", ""],
-            ["pr", "create", "--title", "fixture", "--body="],
             ["pr", "comment", "1", "--body-file"],
             ["variable", "set", "FIXTURE"],
             ["variable", "set", "FIXTURE", "--body", ""],
@@ -675,6 +758,23 @@ class PublicationTests(unittest.TestCase):
             ["agent-task", "create"],
             ["release", "upload", "fixture", "-"],
             [*api, "-F", "body=@-"],
+        ])
+        refused("an option before the command or the subcommand that would hide it", [
+            # gh reads -h as --homepage here and runs `repo create`.
+            ["repo", "-h", "list", "create", "fixture", "--public", "--source", str(self.base), "--push"],
+            ["-h", "fixture", "repo", "edit", "--description", "Fixture"],
+            # gh runs an alias after --help, -h or --version.
+            ["--help", "fixture-alias", "ready"],
+            ["-h", "fixture", "fixture-alias", "ready"],
+            ["--version", "fixture-alias", "ready"],
+            ["--help", "pr", "list"],
+        ])
+        refused("files of an issue artifact", [
+            ["issue", "artifact", "create", "1", str(report)],
+            ["issue", "artifact", "new", "1", str(note), str(report) + "#Report"],
+            ["issue", "artifact", "create", "1", "-"],
+            ["issue", "artifact", "create", "1", str(self.base / "missing.txt")],
+            ["issue", "artifact", "edit", "1", "2", "--body-file", str(report)],
         ])
         refused("a command that is not listed", [
             ["fixture-alias"],
@@ -786,6 +886,19 @@ class PublicationTests(unittest.TestCase):
             ["alias", "delete", "fixture"],
             ["agent-task", "create", "Update the fixture"],
             ["extension", "install", "fixture/gh-fixture"],
+            # An empty body is a body: gh asks for nothing and reads nothing.
+            ["pr", "create", "--title", "fixture", "--body", ""],
+            ["pr", "create", "--title", "fixture", "--body="],
+            ["release", "create", "fixture", "-R", "fixture/project", "--title", "fixture", "--notes", ""],
+            ["release", "create", "fixture", "--title", "fixture", "--notes", "", "--prerelease", "--", str(note)],
+            ["issue", "artifact", "create", "1", str(note) + "#Notes", "--type", "generic"],
+            ["issue", "artifact", "create", "1", "https://example.com/design"],
+            ["issue", "artifact", "create", "1", "--body", "Plan", "--name", "Plan"],
+            ["issue", "artifact", "list", "1"],
+            ["pr", "comment", "1", "--delete-last", "--yes"],
+            ["issue", "comment", "1", "--delete-last", "--yes"],
+            ["--version"],
+            ["--help"],
         ])
         sent("read-only commands, with --web, --template and grouped options", [
             ["search", "issues", "fixture"],

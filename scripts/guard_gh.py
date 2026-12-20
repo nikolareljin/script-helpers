@@ -2,7 +2,9 @@
 
 import os
 from pathlib import Path
+import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -102,12 +104,17 @@ FILE_OPERANDS = {
     ("ssh-key", "add"): (0, {"--type"}),
     ("gpg-key", "add"): (0, set()),
     ("repo", "deploy-key"): (1, set()),
+    ("issue", "artifact"): (2, {"--type"}),
 }
+# These two are groups: only the subcommand named here uploads its operands.
+FILE_OPERAND_SUBCOMMANDS = {("repo", "deploy-key"): {"add"}, ("issue", "artifact"): {"create", "new"}}
 
 
 def next_word(args, start):
     """Find the next subcommand the way gh does: an option before it takes the
-    following argument as its value, unless it is --help or holds its value."""
+    following argument as its value, unless it is --help or holds its value.
+    -h takes it too: a group has no such option, and `repo create` reads -h as
+    --homepage."""
     i = start
     while i < len(args):
         token = args[i]
@@ -115,7 +122,7 @@ def next_word(args, start):
             break
         if token and not token.startswith("-"):
             return token, i
-        takes_next = "=" not in token and token not in {"--help", "-h"} and (token.startswith("--") or len(token) == 2)
+        takes_next = "=" not in token and token != "--help" and (token.startswith("--") or len(token) == 2)
         i += 2 if takes_next else 1
     return "", len(args)
 
@@ -126,8 +133,8 @@ def main():
         print(__doc__)
         return 0
     executable, *args = sys.argv[1:]
-    if not args:
-        return subprocess.call([executable])
+    if not args or args in (["--help"], ["-h"], ["--version"]):
+        return subprocess.call([executable, *args])
     command_start = 0
     while command_start < len(args) and args[command_start].startswith("-"):
         token = args[command_start]
@@ -135,9 +142,9 @@ def main():
             command_start += 2
         elif token.startswith(("--repo=", "--hostname=")) or token.startswith("-R") and len(token) > 2:
             command_start += 1
-        elif token in {"--help", "-h", "--version"}:
-            return subprocess.call([executable, *args])
         else:
+            # --help or -h before a command still runs an alias, and -h takes
+            # the next argument as its value.
             return 1
     if command_start >= len(args):
         return 1
@@ -149,9 +156,32 @@ def main():
     return status
 
 
+def private_copy(source, temp):
+    """Copy a regular file into a private directory of its own, under its own
+    name. Return the copy, or None when the path is not a regular file. The
+    copy is what is checked and what gh reads, so the file cannot change in
+    between."""
+    origin = Path(source)
+    # Opening a pipe would wait for a writer.
+    if not os.path.basename(source) or not origin.is_file():
+        return None
+    with origin.open("rb") as data:
+        if not stat.S_ISREG(os.fstat(data.fileno()).st_mode):
+            return None
+        target = store = Path(tempfile.mkdtemp(dir=temp)) / origin.name
+        if origin.is_symlink():
+            # The checker also judges the name a link points to: keep both names.
+            store = Path(tempfile.mkdtemp(dir=temp)) / origin.resolve().name
+            target.symlink_to(store)
+        with store.open("wb") as copy:
+            shutil.copyfileobj(data, copy)
+    return str(target)
+
+
 def sending_payload(args, family, verb, verb_index, temp):
     """Parse a sending command strictly. Return (texts, files, rewritten
-    arguments), or None when the command is refused.
+    arguments), or None when the command is refused. The files are private
+    copies, and the rewritten arguments name them.
 
     An option is `--long`, `--long=value`, `-x`, `-x value`, or `-xvalue` for
     the short options known here to take a value. Grouped short options
@@ -185,7 +215,7 @@ def sending_payload(args, family, verb, verb_index, temp):
         # These push a local repository.
         refused |= {"--source", "-s", "--push"}
     leading, operand_values = FILE_OPERANDS.get(command, (None, set()))
-    if command == ("repo", "deploy-key") and next_word(args, verb_index + 1)[0] != "add":
+    if command in FILE_OPERAND_SUBCOMMANDS and next_word(args, verb_index + 1)[0] not in FILE_OPERAND_SUBCOMMANDS[command]:
         leading = None
     text_flags |= body_flags | operand_values
     value_flags = text_flags | file_flags | field_flags
@@ -194,14 +224,26 @@ def sending_payload(args, family, verb, verb_index, temp):
     rewritten = args[:]
     operands = []
     seen = set()
+    # has_body: a body option is given. has_value: it holds text or names a file.
     has_body = False
+    has_value = False
     positional = False
+
+    def add_file(at, before, name, after=""):
+        """Copy the file and name the copy in argument `at`; False when it is not a regular file."""
+        copy = private_copy(name, temp)
+        if copy is None:
+            return False
+        files.append(copy)
+        rewritten[at] = before + copy + after
+        return True
+
     i = 0
     while i < len(args):
         token = args[i]
         if positional or token == "-" or not token.startswith("-"):
             if i > verb_index:
-                operands.append(token)
+                operands.append((i, token))
             i += 1
             continue
         if token == "--":
@@ -225,48 +267,66 @@ def sending_payload(args, family, verb, verb_index, temp):
         if flag not in value_flags:
             i += 1
             continue
+        # What stands before the value in its argument: "--flag=", "-x" or nothing.
+        before = token[:len(token) - len(value)] if inline else ""
         if not inline:
             i += 1
             if i >= len(args):
                 return None
             value = args[i]
         if flag in field_flags:
-            if "=" not in value:
+            key, separator, field = value.partition("=")
+            if not separator:
                 return None
-            field = value.split("=", 1)[1]
             # Only a typed field reads a file; a raw one sends "@name" as text.
             if flag in {"--field", "-F"} and field.startswith("@"):
-                files.append(field[1:])
+                # "@-" is standard input, which only an option of its own passes.
+                if field == "@-" or not add_file(i, before + key + "=@", field[1:]):
+                    return None
             else:
                 texts.append(field)
         elif flag in file_flags:
-            has_body = True
+            has_body = has_value = True
             if flag == "--attach":
-                value = value.split("#", 1)[0]
+                name, separator, label = value.partition("#")
+                if not add_file(i, before, name, separator + label):
+                    return None
             elif value == "-":
                 path = Path(temp) / "input"
                 if not path.exists():
                     path.write_bytes(sys.stdin.buffer.read())
                     path.chmod(0o600)
-                value = str(path)
-                rewritten[i] = (flag + "=" if token.startswith("--") else flag) + value if inline else value
-            files.append(value)
-        else:
-            has_body = has_body or flag in body_flags and bool(value)
+                files.append(str(path))
+                rewritten[i] = before + str(path)
+            elif not add_file(i, before, value):
+                return None
+        elif flag in body_flags:
+            has_body = True
+            has_value = has_value or bool(value)
         i += 1
     if leading is not None:
         # Without a file operand gh reads standard input, which is not checked here.
         names = operands[leading:]
-        if "-" in names or not names and family != "release":
+        if not names and family not in {"release", "issue"}:
             return None
-        files.extend(name.split("#", 1)[0] if family == "release" else name for name in names)
+        for at, name in names:
+            separator = label = ""
+            if family in {"release", "issue"}:
+                name, separator, label = name.partition("#")
+            if family == "issue" and re.match(r"https?://", name) and not os.path.lexists(name):
+                # An artifact that is a link: text, checked with the arguments.
+                continue
+            if name == "-" or not add_file(at, "", name, separator + label):
+                return None
         has_body = has_body or family == "gist"
-    if command == ("variable", "set") and not has_body:
+    if command == ("variable", "set") and not has_value:
         # gh would read the value from standard input or ask for it.
         return None
     if command == ("agent-task", "create") and not has_body and not operands:
         return None
     has_body = has_body or command == ("pr", "review") and bool(seen & {"--approve", "-a"})
+    # Deleting the last comment sends no text.
+    has_body = has_body or verb == "comment" and "--delete-last" in seen
     if family in {"pr", "issue", "release", "gist"} and verb in CREATE_VERBS | {"comment", "review"} and not has_body:
         return None
     return texts, files, rewritten
@@ -295,12 +355,10 @@ def check_and_send(executable, args, family, verb, verb_index):
                 return 1
             texts, files, rewritten = parsed
         payload = Path(temp) / "text"
-        payload.write_text("\n".join(texts))
+        # The bytes the caller passed, whatever the locale's encoding is.
+        payload.write_bytes("\n".join(texts).encode("utf-8", "surrogateescape"))
         payload.chmod(0o600)
         for path in [str(payload), *files]:
-            # Only a regular file can be read once here and again, unchanged, by gh.
-            if path == "-" or not Path(path).is_file():
-                return 1
             result = subprocess.run([BASH, checker, "--file", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             if result.returncode:
                 for tool in ("Gitleaks", "Foxguard"):
@@ -309,6 +367,12 @@ def check_and_send(executable, args, family, verb, verb_index):
                 return 1
         if read_only:
             return None
+        # Standard input reaches gh only as the checked copy an option names:
+        # what is left of it is not passed on.
+        nothing = os.open(os.devnull, os.O_RDONLY)
+        if nothing:
+            os.dup2(nothing, 0)
+            os.close(nothing)
         response = subprocess.run([executable, *rewritten], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         for name, data in (("stdout", response.stdout), ("stderr", response.stderr)):
             path = Path(temp) / name
