@@ -16,8 +16,9 @@ BASH = shutil.which("bash") or "bash"
 # Unchecked: no subcommand of these groups sends the caller's text to GitHub,
 # and `secret` and the `auth` token are values that are meant to be secret.
 UNCHECKED_FAMILIES = {"auth", "completion", "config", "help", "secret", "version"}
-# Read-only: what they send (a search query, a name) is checked, and their
-# output is GitHub's, shown as it comes.
+# Read-only (and `codespace` stop, delete, rebuild, which take a name only):
+# what they send (a search query, a name) is checked, and their output is
+# GitHub's, shown as it comes.
 READ_FAMILIES = {"attestation", "browse", "search", "status"}
 READ_VERBS = {
     "agent-task": {"list", "view"},
