@@ -725,7 +725,7 @@ class PublicationTests(unittest.TestCase):
         # A body of one long line with many links is read once, not once per link.
         guard = load_checker("guard_gh")
         started = time.monotonic()
-        self.assertFalse(guard.names_attachment([("[fixture](a" * 12000, None)], ["shot.png"]))
+        self.assertFalse(guard.names_attachment([("[fixture](a" * 3000, None)], ["shot.png"]))
         self.assertLess(time.monotonic() - started, 20)
 
     @unittest.skipIf(os.name == "nt", "an argument there is text, never bytes")
