@@ -915,9 +915,103 @@ remote-write credentials is required to close that separate bypass.
 `scripts/check_scan_output.py` implements the object and report parser;
 `scripts/local_security_report.py` allocates private local files.
 `scripts/publication-hook.sh` is the runner hook installed by the CI installer.
-`scripts/guard_gh.py` checks supported GitHub CLI bodies, input files and release
-assets before the real CLI sends them. The CI installer puts this wrapper first
-on `GITHUB_PATH`; interactive and server-generated publication bodies are refused.
+`scripts/guard_gh.py` checks the text, input files and release assets of a
+GitHub CLI command before the real CLI sends them. The CI installer puts this
+wrapper first on `GITHUB_PATH`; interactive and server-generated publication
+bodies are refused.
+
+A command runs only when the wrapper lists it. An alias, an extension, or a
+subcommand it does not know is refused, and so are `gh alias set`,
+`gh alias import`, `gh extension exec`, `gh gist edit` and every `gh codespace`
+subcommand except `list`, `view`, `logs`, `stop`, `delete` and `rebuild`.
+This holds inside every group, because gh runs an alias set inside a group
+(`gh auth <alias>`, `gh repo deploy-key <alias>`) like one at the top: `auth`,
+`config`, `secret`, `search`, `attestation`, `repo autolink`, `repo deploy-key`,
+`repo gitignore`, `repo license` and `issue artifact` run only the subcommands
+gh ships. Of the short names gh has for a group, `cs`, `rs`, `ext` and
+`extensions` are read as the group; `at` and `agent` are refused, and
+`gh help` takes the full name only: a gh without the short name would run an
+alias or an extension of that name.
+`--help`, `-h` and `--version` run when they are the only argument. Before a
+command they are refused: gh still runs an alias after them, and reads `-h` as
+an option that takes the next argument (`repo create -h` is `--homepage`).
+`gh help` takes a help topic or one of the groups every gh has (`pr`, `issue`,
+`release`, `repo`, `api`, `auth` and the like) and no option:
+`gh help <extension> <arguments>` runs the extension, and a gh without a newer
+group (`attestation`, `discussion`, `project`) may have one of that name.
+
+| Kind | Commands | What happens |
+|---|---|---|
+| Unchecked | `completion`, `help`, `version`, and the subcommands of `auth`, `config` and `secret` | Runs as it is: none sends the caller's text, and a secret value is meant to be one |
+| Read-only | `pr list`, `pr view`, `issue view`, `release download`, `repo clone`, `run view`, `extension list`, `browse`, `status`, and the subcommands of `search` and `attestation` | Arguments are checked (a `--search` query, for example); output is shown as it comes |
+| Sending | `api`, and the other subcommands of `pr`, `issue`, `release`, `gist`, `workflow`, `label`, `variable`, `repo`, `project`, `run`, `cache`, `ssh-key`, `gpg-key`, `discussion`, `agent-task`, `ruleset`, `extension` | Arguments and files are checked; output is captured and checked before it is shown |
+
+What is checked in a sending command:
+
+| Input | Examples |
+|---|---|
+| Every argument | `--body`, `--title`, `--comment`, `--notes`, `--subject`, `--description`, `-f key=value` |
+| Files named by an option | `--body-file`, `--notes-file`, `-F` (outside `api` and `workflow run`), `--input`, `--attach`, `--from-file`, `variable set --env-file` |
+| Files named by a typed field | `api -F key=@file`, `workflow run -F key=@file` |
+| Operands that are files | `release create` and `release upload` assets, `gist create` files, `issue artifact create` files, the key of `ssh-key add`, `gpg-key add` and `repo deploy-key add` |
+| Standard input | `--body-file -`, `--notes-file -`, `--input -` |
+
+The wrapper copies each of these files, and standard input, into a private
+directory, checks the copy and names the copy to gh, under the same file name,
+option and `#label`. A file that changes after the check is not what gh sends.
+gh gets no standard input of its own. The copies of one command need that much
+free space under `TMPDIR`, which the CI installer sets to a directory in the
+runner's temporary directory; they are removed when the command ends.
+
+gh puts an uploaded `--attach` file in place of a link to it in the body
+(`![shot](./shot.png)`), and finds that link by the path of the file. The copy
+has another path, so the wrapper refuses a body that links to a file `--attach`
+names, and says so: the link would stay as written, pointing at a local path,
+and the upload would be added at the end instead. This covers `--body`, a body
+file, standard input and the documents of `issue artifact create`; the link
+forms are `](path)`, `](<path>)` and `[label]: path` (in a quote or a list
+item too), relative to the body file's directory or the working directory. A
+link written inside code counts as well, though gh leaves that one alone. Take
+the link out of the body: gh adds the attachment at the end. A file name in
+plain text (`see shot.png`) is not a link.
+
+How a sending command must be written:
+
+- Only `-R`, `--repo` and `--hostname` may stand between a group and its
+  subcommand (`gh issue --repo owner/name create ...`). gh hands anything else
+  there to the subcommand as an option or an operand, so it is refused.
+- An option is `--long`, `--long=value`, `-x`, `-x value`, or `-xvalue` for
+  `-b`, `-t`, `-F`, `-R` (and `-n` in `release`, `-c` in `pr close`, `-f` for a
+  field, `-X`, `-H`, `-q` in `api`). Grouped short options (`-sd`, `-dF notes.md`)
+  and `-x=value` are refused: write `-s -d`.
+- A value that starts with a dash may follow `--body`, `--title`, `--notes`,
+  `--subject`, `--description`, `--name`, `--comment`, `--text`, `--readme`
+  and `--value`. For any other option write it as `--option=value`
+  (`--label=-wontfix`).
+- A value that follows its option as an argument of its own, and an operand
+  after `--`, must not be written like an option that reads a file (`-Fnotes.md`,
+  `-sF`, `--body-file`, `--input=payload.json`, `--template`) or that takes the
+  text from the commits, the tag or a local repository (`--fill`,
+  `--generate-notes`, `-f` in `pr create`, `--source`, `-s` and `--push` in
+  `repo create`). gh takes it for that option when the option before takes a
+  value the wrapper does not list (`pr edit --base`). Text that starts this way
+  goes in `--body=...` or a body file.
+- `pr create`, `issue create`, `release create`, a comment and a review need a
+  body option (`--body`, `--notes` or a file), except `pr review --approve`
+  and `comment --delete-last`.
+  Its value may be empty (`--notes ""`): gh then asks for nothing.
+- `--web`, `--editor`, `--fill`, `--template`, `--recover`, `--generate-notes`,
+  `--notes-from-tag` and their short forms (`-w`, `-e`, `-f`, `-T`) are refused
+  where they give the body; so are `repo create --source` and `--push`.
+- A value gh would read from standard input without an option naming it is
+  refused: `workflow run --json`, `variable set` without `--env-file` or a
+  `--body` that is not empty, `gist create` and `ssh-key add` without a file,
+  a typed field `key=@-`.
+- A path that is not a regular file (a pipe, a terminal, a directory) is
+  refused. Use `-` for standard input.
+- A raw field (`-f`, `--raw-field`) sends `@name` as text and names no file.
+- A field needs `key=value`. Only `api` takes one without a value, `key[]`,
+  which is an empty array.
 
 `scripts/security_notice.sh` supplies the shared failure message. It accepts a
 checker name and optional local report path, uses `SH_SECURITY_BRANCH` or GitHub
