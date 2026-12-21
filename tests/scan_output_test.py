@@ -153,6 +153,221 @@ class PublicationTests(unittest.TestCase):
         self.check("--staged", expected=1)
         self.check("--stdin", text="\x1b[31m" + "fox" + "guard: 19 findings\x1b[0m", expected=1)
 
+    def encoded_reports(self):
+        tool = "fox" + "guard"
+        return {
+            "json": self.report().decode(),
+            "json lines": json.dumps(json.loads(self.report()), indent=2),
+            "summary": tool + ": 19 findings",
+            "marker": "SCRIPT_HELPERS_PRIVATE_" + "SECURITY_REPORT_V1\nordinary diagnostics\n",
+            "csv": "Rule" + "ID,Secret,Fingerprint,File\n",
+            "status": "11:00AM INF no " + "leaks found",
+            "path": "Local security " + "report: /var/tmp/checks/report.txt\n",
+            "junit": '<testsuites><testsuite name="' + tool + '" tests="' + str(0) + '"/></testsuites>',
+        }
+
+    def file_status(self, data, name="notes.txt"):
+        path = self.base / name
+        path.write_bytes(data)
+        return self.check("--file", str(path), expected=None)
+
+    def test_utf16_without_bom_and_nul_padded_reports_are_refused(self):
+        forms = {
+            "utf-16-le": lambda text: text.encode("utf-16-le"),
+            "utf-16-be": lambda text: text.encode("utf-16-be"),
+            "utf-32 with bom": lambda text: text.encode("utf-32"),
+            "leading nul": lambda text: b"\0\0\0" + text.encode(),
+            "nul on each line": lambda text: b"\n".join(b"\0" + line for line in text.encode().split(b"\n")),
+            "nul then utf-16-le": lambda text: b"\0\0" + text.encode("utf-16-le"),
+        }
+        for kind, text in self.encoded_reports().items():
+            for form, encode in forms.items():
+                with self.subTest(kind=kind, form=form):
+                    proc = self.file_status(encode(text))
+                    self.assertEqual(proc.returncode, 1, proc.stderr)
+        # Characters outside ASCII do not hide the structure.
+        report = json.loads(self.report())
+        report["findings"] = [{"message": "caf\u00e9 \u2200 \u4e2d"}]
+        for codec in ("utf-16-le", "utf-16-be"):
+            with self.subTest(codec=codec):
+                self.assertEqual(self.file_status(json.dumps(report, ensure_ascii=False).encode(codec)).returncode, 1)
+        self.stage("notes.md", self.report().decode().encode("utf-16-le"))
+        self.check("--staged", expected=1)
+        self.check("--stdin", text="\0" + self.report().decode(), expected=1)
+
+    def test_utf16_without_bom_report_names_its_tool(self):
+        proc = self.file_status(self.report().decode().encode("utf-16-le"))
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("Fox" + "guard check failed.", proc.stderr)
+
+    def test_report_after_other_text_on_its_line_is_refused(self):
+        for kind, text in self.encoded_reports().items():
+            for prefix in ("A=", "value: ", "x = "):
+                with self.subTest(kind=kind, prefix=prefix):
+                    self.assertEqual(self.file_status((prefix + text).encode()).returncode, 1)
+            with self.subTest(kind=kind, form="utf-16-le"):
+                self.assertEqual(self.file_status(("A=" + text).encode("utf-16-le")).returncode, 1)
+        tool = "git" + "leaks"
+        self.check("--stdin", text=tool + "\nA=no " + "leaks found\n", expected=1)
+        status = "no " + "leaks found"
+        for line in ("[2026-12-21T05:00Z] " + status, "2026-12-21T05:00Z " + status, "scan | " + "leaks found: 2",
+                     "(scan) " + status, "step 4 - 3 " + "leaks found", "status: " + status + "."):
+            with self.subTest(line=line):
+                self.check("--stdin", text=tool + " run\n" + line + "\n", expected=1)
+        self.check("--stdin", text=tool + "\nA=RuleID: fixture B=Fingerprint: REDACTED\n", expected=1)
+
+    def test_json_report_with_a_prefix_on_every_line_is_refused(self):
+        def prefixed(prefix, text, end="\n"):
+            return "run output" + end + "".join(prefix + line + end for line in text.splitlines())
+
+        reports = {
+            "report": json.dumps(json.loads(self.report()), indent=2),
+            "native": json.dumps([{"Rule" + "ID": "fixture", "Fingerprint": "REDACTED"}], indent=1),
+        }
+        for kind, text in reports.items():
+            for prefix in ("> ", "2026-12-21T05:00:00.0000000Z ", "scan-1  | ", "[scan] "):
+                with self.subTest(kind=kind, prefix=prefix):
+                    self.assertEqual(self.file_status(prefixed(prefix, text).encode()).returncode, 1)
+            with self.subTest(kind=kind, form="crlf"):
+                self.assertEqual(self.file_status(prefixed("> ", text, "\r\n").encode()).returncode, 1)
+            with self.subTest(kind=kind, form="utf-16-le"):
+                self.assertEqual(self.file_status(prefixed("log | ", text).encode("utf-16-le")).returncode, 1)
+            with self.subTest(kind=kind, form="source"):
+                self.assertEqual(self.file_status(prefixed("> ", text).encode(), "run.sh").returncode, 1)
+        # More findings than the first piece holds.
+        many = json.dumps({"findings": [{"name": "item"}] * 400, "finding_" + "counts": {"total": 400}}, indent=1)
+        self.assertEqual(self.file_status(prefixed("> ", many).encode()).returncode, 1)
+        settings = json.dumps({"name": "build", "items": [{"retries": 3}, ["x"]]}, indent=2)
+        clean = {
+            "quoted settings": prefixed("> ", settings),
+            "log of settings": prefixed("2026-12-21T05:00:00.0000000Z ", settings),
+            "code": 'int main() {\n    return 0;\n}\nconst a = {\n        "k": 1\n};\nitems = [\n          "x", y\n]\n',
+            "unfinished": "> {\n" + '> "name": "build",\n' * 300,
+            "long number": "> [\n> " + "7" * 5000 + "\n> ]\n",
+        }
+        for kind, text in clean.items():
+            with self.subTest(kind=kind):
+                proc = self.file_status(text.encode())
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+        # A long log of nested settings stays inside the decode allowance.
+        nested = json.dumps([{"name": "build", "steps": [{"run": ["make", "test"], "env": {"retries": 3}}] * 4}] * 500, indent=2)
+        proc = self.file_status(prefixed("2026-12-21T05:00:00.0000000Z ", nested).encode())
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_long_lines_of_repeated_report_text_take_linear_time(self):
+        tool = "git" + "leaks"
+        name = "Rule" + "ID"
+        lines = {
+            "column name": ("x " + (name + ", ") * 32000).encode(),
+            "quoted column name": ("x " + ('"' + name + '", ') * 16000).encode(),
+            "digits and colons": (tool + " found\n" + "1:" * 24000 + " x\n").encode(),
+        }
+        for kind, data in lines.items():
+            with self.subTest(kind=kind):
+                started = time.monotonic()
+                self.assertEqual(self.file_status(data).returncode, 0)
+                self.assertLess(time.monotonic() - started, 15)
+        # Values that open and never close are not decoded once each to the end of the text.
+        started = time.monotonic()
+        self.assertEqual(self.file_status(b'["a", ' * 9000).returncode, 2)
+        self.assertEqual(self.file_status(b'> [\n' * 300 + b'> "a",\n' * 60000).returncode, 2)
+        # The characters before each line of a value count too: they are read with it.
+        wide = b"p" * 1000
+        with self.subTest(kind="characters before each line"):
+            self.assertEqual(self.file_status((wide + b"[\n") * 200 + (wide + b'"a",\n') * 2000).returncode, 2)
+        with self.subTest(kind="empty lines"):
+            self.assertEqual(self.file_status(b"\n" * 150000).returncode, 0)
+        self.assertLess(time.monotonic() - started, 15)
+        # A header counts after the repeats, and with a quote mark elsewhere on its line.
+        header = name + ",Commit,File,Secret"
+        for line in ((name + " ") * 40 + header, '"' + name + '","Secret"', 'note "x" ' + header, header + ',"x"',
+                     (name + ', "x", ') * 400 + header):
+            with self.subTest(line=line[:40]):
+                self.assertEqual(self.file_status(line.encode()).returncode, 1)
+        # The first header on a line is read whole, quote marks or not; a field
+        # too long for the csv module or a line break before the comma hides no later header.
+        far = "Column," * 200 + "Secret"
+        hidden = {
+            "quote mark, far column": name + ',"x",' + far,
+            "quoted names, far column": '"' + name + '",' + '"Column",' * 200 + '"Fingerprint"',
+            "long field": "x " + name + "," + "y" * 140000 + " " + header,
+            "line break before the comma": "see " + name + "\n, " + header,
+            "after a name in single quotes": ("'" + name + "', ") * 9000 + "see " + header,
+        }
+        for kind, line in hidden.items():
+            with self.subTest(kind=kind):
+                self.assertEqual(self.file_status(line.encode()).returncode, 1)
+        self.assertEqual(self.file_status((name + ',"x",' + far).encode(), "run.sh").returncode, 1)
+        for line in (name + "\n,Secret\n", "'" + name + "', see " + name + ",Commit,File"):
+            proc = self.file_status(line.encode())
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+        # Every character that ends a line is a line break before the comma.
+        for end in "\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029":
+            with self.subTest(end=repr(end)):
+                for line in (name + end + ",Secret", "'" + name + "', see " + name + end + ",Secret"):
+                    proc = self.file_status(line.encode())
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(self.file_status(("see " + name + end + ", " + header).encode()).returncode, 1)
+
+    def test_marker_in_a_script_statement_passes_and_alone_on_its_line_is_refused(self):
+        marker = "SCRIPT_HELPERS_PRIVATE_" + "SECURITY_REPORT_V1"
+        statement = "    fs.writeSync(log, '" + marker + "\\n');\n"
+        for name in ("index.cjs", "index.js", "index.mjs"):
+            with self.subTest(name=name):
+                proc = self.file_status(statement.encode(), name)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(self.file_status(("const a = 1;\n" + marker + "\n").encode(), name).returncode, 1)
+                # Only the marker rule differs: other report content counts after other text.
+                self.assertEqual(self.file_status(("const a = " + self.report().decode()).encode(), name).returncode, 1)
+                # A reading of data with NUL bytes is no script statement.
+                self.assertEqual(self.file_status(statement.encode("utf-16-le"), name).returncode, 1)
+        self.assertEqual(self.file_status(statement.encode(), "notes.txt").returncode, 1)
+        # Alone on its line with any character that ends a line, in source too.
+        for end in "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029":
+            for name in ("index.cjs", "run.py"):
+                with self.subTest(end=repr(end), name=name):
+                    data = ("a = 1" + end + "> " + marker + " \t" + end + "b = 2").encode()
+                    self.assertEqual(self.file_status(data, name).returncode, 1)
+                    proc = self.file_status(("a = '" + marker + "'" + end + "b = 2").encode(), name)
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_ordinary_text_and_binary_data_with_nul_bytes_pass(self):
+        tool = "git" + "leaks"
+        prose = "Release notes\nThe build uses " + tool + " and " + "fox" + "guard in CI.\nSettings: {\"retries\": 3}\n"
+        source = random.Random(7)
+        noise = bytes(source.getrandbits(8) for _ in range(1 << 16))
+        clean = {
+            "utf-16-le": prose.encode("utf-16-le"),
+            "utf-16-be": prose.encode("utf-16-be"),
+            "utf-32": prose.encode("utf-32"),
+            "nul padded": b"\0\0" + prose.encode() + b"\0" * 64,
+            "inline json": b'A={"name": "build", "items": [1, 2]} and B=[ "x" ]\n',
+            "memory check": b"A=valgrind: no " + b"leaks found\n",
+            "one field": (tool + " setup\nThe key Fingerprint: is shown in the settings page.\n").encode(),
+            "sentence": ("The hook passes when " + tool + " reports no " + "leaks found.\n").encode(),
+            "strings in a binary": (b"\x01\x02" + tool.encode() + b"\0" + b"x" * 300 + b"RuleID: %s\0" + b"y" * 300
+                                    + b"Fingerprint: %s\0\x03"),
+            "random bytes": noise.replace(b"{", b"").replace(b"[", b""),
+        }
+        for kind, data in clean.items():
+            with self.subTest(kind=kind):
+                proc = self.file_status(data)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+        # A statement in source is not a report; a report at the start of a line still is.
+        self.assertEqual(self.file_status(b"    return json.dumps(" + self.report() + b").encode()\n", "build.py").returncode, 0)
+        self.assertEqual(self.file_status(b"report=$(sed -n 's/^.*Local " + b"report: //p' out)\n", "run.sh").returncode, 0)
+        self.assertEqual(self.file_status(self.report().decode().encode("utf-16-le"), "build.py").returncode, 1)
+
+    def test_source_suffix_does_not_cover_data_with_nul_bytes(self):
+        statement = "summary='" + "fox" + "guard: 19 findings'\n"
+        self.assertEqual(self.file_status(statement.encode(), "run.sh").returncode, 0)
+        self.assertEqual(self.file_status(statement.encode("utf-16"), "run.ps1").returncode, 0)
+        for form, data in (("utf-16-le", statement.encode("utf-16-le")), ("utf-16-be", statement.encode("utf-16-be")),
+                           ("nul padded", b"\0" + statement.encode()),
+                           ("json", ("A=" + self.report().decode()).encode("utf-16-le"))):
+            with self.subTest(form=form):
+                self.assertEqual(self.file_status(data, "run.sh").returncode, 1)
+
     def test_archive_inspection_and_encrypted_failure(self):
         raw = io.BytesIO()
         with zipfile.ZipFile(raw, "w") as archive:
@@ -1204,6 +1419,17 @@ class LargeFileTests(unittest.TestCase):
         harmless = gzip.compress(b"plain asset\n" * 1000)
         path = self.sparse("service", 65 * MIB, at=30 * MIB, data=harmless + b"\x1f\x8b\x08\x99junk PK\x03\x04junk ustar")
         self.assertEqual(self.status("--file", str(path)), 0)
+
+    def test_report_keys_in_utf16_or_nul_padded_data_are_incomplete(self):
+        keys = '"finding_' + 'counts": 0'
+        padded = b"\0\0".join(keys.encode()[i:i + 3] for i in range(0, len(keys), 3))
+        for form, data in (("utf-8", keys.encode()), ("utf-16-le", keys.encode("utf-16-le")),
+                           ("utf-16-be", keys.encode("utf-16-be")), ("nul padded", padded)):
+            with self.subTest(form=form):
+                path = self.sparse("service", 65 * MIB, at=9 * MIB, data=data)
+                proc = self.run_check("--file", str(path))
+                self.assertEqual(proc.returncode, 3, proc.stderr)
+                self.assertIn("possible report data", proc.stderr)
 
     def test_result_across_chunk_boundary_is_found(self):
         # The line starts 10 bytes before the first 8 MiB boundary.

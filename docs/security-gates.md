@@ -776,6 +776,26 @@ content under changed names, supported archives, and publication text. Exit 2
 also refuses publication. Reports above the inspection limit or unreadable
 archives require local inspection rather than an unchecked push.
 
+Text is read as UTF-8, or as UTF-16 by its byte order mark. Data with NUL bytes
+is also read as UTF-16 without a mark (byte order from where the NUL bytes sit)
+and with the NUL bytes removed; each reading gets every check. A result summary
+line counts anywhere on a line. Other report content (JSON, a CSV header,
+native fields and statuses) counts only at the start of a line in `.py`, `.sh`,
+`.ps1`, `.yml` and `.yaml` files, where a statement names a scanner without
+being its output. In every other file it also counts after other text on the
+line. A file with one of those suffixes is source only without NUL bytes or
+with a byte order mark: its other readings follow the rule for every other
+file. The report marker counts only alone on its line in those files and in
+`.js`, `.cjs` and `.mjs` files, where a statement writes it; no other rule
+differs for the three. Its line ends at a line feed, a carriage return or any
+other character that ends a line (form feed, U+2028 and the like).
+
+A JSON value printed over several lines also counts when each of its lines
+starts with the same number of other characters, as in a quoted reply or a log
+with timestamps. Text with more unclosed JSON values than the check decodes
+(16 times the length of the text plus 4 MiB) cannot be checked: exit 2. A line
+of a value printed that way counts whole, and as 16 characters at least.
+
 Objects up to 64 MiB are inspected whole. A larger executable (ELF, Mach-O or
 PE) is read in 8 MiB chunks; each chunk carries the last unfinished line (at
 most 64 KiB) into the next, so a result line that crosses a chunk boundary is
