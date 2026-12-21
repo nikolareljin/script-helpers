@@ -787,7 +787,8 @@ line. A file with one of those suffixes is source only without NUL bytes or
 with a byte order mark: its other readings follow the rule for every other
 file. The report marker counts only alone on its line in those files and in
 `.js`, `.cjs` and `.mjs` files, where a statement writes it; no other rule
-differs for the three.
+differs for the three. Its line ends at a line feed, a carriage return or any
+other character that ends a line (form feed, U+2028 and the like).
 
 A JSON value printed over several lines also counts when each of its lines
 starts with the same number of other characters, as in a quoted reply or a log

@@ -322,6 +322,14 @@ class PublicationTests(unittest.TestCase):
                 # A reading of data with NUL bytes is no script statement.
                 self.assertEqual(self.file_status(statement.encode("utf-16-le"), name).returncode, 1)
         self.assertEqual(self.file_status(statement.encode(), "notes.txt").returncode, 1)
+        # Alone on its line with any character that ends a line, in source too.
+        for end in "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029":
+            for name in ("index.cjs", "run.py"):
+                with self.subTest(end=repr(end), name=name):
+                    data = ("a = 1" + end + "> " + marker + " \t" + end + "b = 2").encode()
+                    self.assertEqual(self.file_status(data, name).returncode, 1)
+                    proc = self.file_status(("a = '" + marker + "'" + end + "b = 2").encode(), name)
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_ordinary_text_and_binary_data_with_nul_bytes_pass(self):
         tool = "git" + "leaks"

@@ -68,6 +68,11 @@ SOURCE_SUFFIXES = (".py", ".sh", ".ps1", ".yml", ".yaml")
 # above the marker counts only alone on its line; no other rule changes.
 MARKER_SOURCE_SUFFIXES = SOURCE_SUFFIXES + (".js", ".cjs", ".mjs")
 MARKER = re.compile(r"(?<!\w)SCRIPT_HELPERS_PRIVATE_SECURITY_REPORT_V1(?!\w)")
+# The marker with nothing but spaces and tabs after it on its line; the line
+# ends where LINE_END says it does.
+MARKER_ENDS_LINE = re.compile(
+    r"SCRIPT_HELPERS_PRIVATE_SECURITY_REPORT_V1[ \t]*(?=[\n\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]|\Z)"
+)
 CSV_HEADER = re.compile(r"""(?i)(?<!\w)["']?RuleID["']?\s*,""")
 # The first CSV header on a line is read to the end of its line. A later one
 # with a quote mark after it is read over at most HEADER_MAX characters, so a
@@ -1388,8 +1393,9 @@ def _inspect(name, raw, depth=0, text_only=False, binary=False, member=None):
 
 def _inspect_text(name, text, source=False, marker_source=False):
     anywhere = not source
-    if re.search(r"(?m)^[ \t>]*SCRIPT_HELPERS_PRIVATE_SECURITY_REPORT_V1[ \t]*\r?$", text):
-        raise Refused()
+    for match in MARKER_ENDS_LINE.finditer(text):
+        if _starts_line(text, match.start()):
+            raise Refused()
     # A substring test first: these patterns have no literal start, and a
     # search of each over a large binary costs more than the rest of the check.
     lowered = text.lower()
