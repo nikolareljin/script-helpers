@@ -603,18 +603,7 @@ class PublicationTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_github_cli_refuses_payloads_before_calling_real_cli(self):
-        scanner = self.base / "credential-checker"
-        scanner.write_bytes(b"#!/bin/sh\nexit 0\n")
-        scanner.chmod(0o700)
-        gh = self.base / "real-gh"
-        marker = self.base / "sent"
-        gh.write_text("#!/usr/bin/env python3\nimport pathlib,os\npathlib.Path(os.environ['SENT']).touch()\nprint('published')\n")
-        gh.chmod(0o700)
-        if os.name == "nt":
-            script = gh.with_suffix(".py")
-            gh.rename(script)
-            gh = gh.with_suffix(".cmd")
-            gh.write_text('@echo off\n"' + sys.executable + '" "' + str(script) + '" %*\n')
+        gh, marker, env = self.fake_gh()
         report = self.base / "gitleaks.json"
         report.write_text("[]")
         payload = self.base / "payload.json"
@@ -624,7 +613,6 @@ class PublicationTests(unittest.TestCase):
             alias.symlink_to(report)
         except OSError:
             alias = report
-        env = {**self.env, "CI": "true", "GITLEAKS_BIN": str(scanner), "SENT": str(marker)}
         attempts = [
             ["pr", "create", "--title", "fixture", "--body", self.report().decode()],
             ["--repo", "fixture/project", "pr", "create", "--body", self.report().decode()],
@@ -643,25 +631,595 @@ class PublicationTests(unittest.TestCase):
         ]
         for args in attempts:
             with self.subTest(args=args[:2]):
-                proc = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/guard_gh.py"), str(gh), *args], env=env, input=self.report().decode(), capture_output=True, text=True)
+                proc = self.guarded_gh(gh, env, args, report_on_stdin=True)
                 self.assertEqual(proc.returncode, 1)
                 self.assertFalse(marker.exists())
                 self.assertIn("check failed.", proc.stderr)
                 self.assertIn("https://nikolareljin.github.io/leak-lock/", proc.stderr)
                 self.assertNotIn(str(self.base), proc.stderr)
-        proc = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/guard_gh.py"), str(gh), "pr", "create", "--title", "fixture", "--body", "Ready for review."], env=env, capture_output=True, text=True)
+        proc = self.guarded_gh(gh, env, ["pr", "create", "--title", "fixture", "--body", "Ready for review."])
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertTrue(marker.exists())
         safe_asset = self.base / "notes.txt"
         safe_asset.write_text("Ready for review.")
         for args in (["gist", "create", str(safe_asset)], ["pr", "review", "1", "--approve"]):
-            proc = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/guard_gh.py"), str(gh), *args], env=env, capture_output=True, text=True)
+            proc = self.guarded_gh(gh, env, args)
             self.assertEqual(proc.returncode, 0, proc.stderr)
 
+    def fake_gh(self, source="import pathlib,os\npathlib.Path(os.environ['SENT']).touch()\nprint('published')\n"):
+        scanner = self.base / "credential-checker"
+        scanner.write_bytes(b"#!/bin/sh\nexit 0\n")
+        scanner.chmod(0o700)
+        gh = self.base / "real-gh"
+        marker = self.base / "sent"
+        gh.write_text("#!/usr/bin/env python3\n" + source)
+        gh.chmod(0o700)
+        if os.name == "nt":
+            script = gh.with_suffix(".py")
+            gh.rename(script)
+            gh = gh.with_suffix(".cmd")
+            gh.write_text('@echo off\n"' + sys.executable + '" "' + str(script) + '" %*\n')
+        env = {**self.env, "CI": "true", "GITLEAKS_BIN": str(scanner), "SENT": str(marker)}
+        return gh, marker, env
 
-def load_checker():
+    def guarded_gh(self, gh, env, args, report_on_stdin=False):
+        if report_on_stdin:
+            proc = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/guard_gh.py"), str(gh), *args], env=env, input=self.report().decode(), capture_output=True, text=True)
+        else:
+            proc = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/guard_gh.py"), str(gh), *args], env=env, capture_output=True, text=True)
+        return proc
+
+    def test_github_cli_reads_only_what_was_checked(self):
+        # This test is about what gh reads, so the checker is a stand-in that
+        # passes everything and lists the files it was given. The tests around
+        # this one run the real checker on what the wrapper hands it.
+        scripts = self.base / "stand-in" / "scripts"
+        scripts.mkdir(parents=True)
+        shutil.copy2(ROOT / "scripts/guard_gh.py", scripts / "guard_gh.py")
+        (scripts / "check_publication.sh").write_bytes(b'printf \'%s\\n\' "$2" >> "$CHECKED"\n')
+        (scripts / "security_notice.sh").write_bytes(b'echo "$1 check failed." >&2\n')
+        checked = self.base / "checked"
+        # The stand-in gh changes the caller's file, as a writer would after
+        # the check, then records its arguments, the file they name and its
+        # standard input.
+        gh, record, env = self.fake_gh(
+            "import json,os,pathlib,sys\n"
+            "pathlib.Path(os.environ['ORIGINAL']).write_text(os.environ['CHANGED'])\n"
+            "path = found = ''\n"
+            "for arg in sys.argv[1:]:\n"
+            "    arg = arg.split('#')[0]\n"
+            "    for start in range(len(arg)):\n"
+            "        if arg[start:start + 1] not in '-=@' and os.path.isfile(arg[start:]):\n"
+            "            path = arg[start:]\n"
+            "            found = pathlib.Path(path).read_text()\n"
+            "            break\n"
+            "stdin = sys.stdin.read()\n"
+            "pathlib.Path(os.environ['SENT']).write_text(json.dumps({'argv': sys.argv[1:], 'path': path, 'file': found, 'stdin': stdin}))\n"
+            "print('published')\n"
+        )
+        note = self.base / "notes.txt"
+        link = self.base / "linked.txt"
+        try:
+            link.symlink_to(note)
+        except OSError:
+            link = note
+        env = {**env, "ORIGINAL": str(note), "CHANGED": self.report().decode(), "CHECKED": checked.as_posix()}
+        api = ["api", "repos/fixture/project/issues"]
+
+        def run(args):
+            note.write_text("Ready for review.")
+            record.unlink(missing_ok=True)
+            checked.write_bytes(b"")
+            with mock.patch.object(sys.modules[__name__], "ROOT", self.base / "stand-in"):
+                proc = self.guarded_gh(gh, env, args, report_on_stdin=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            sent = json.loads(record.read_text())
+            # gh gets no standard input of its own.
+            self.assertEqual(sent["stdin"], "")
+            return sent, {os.path.normcase(os.path.normpath(line)) for line in checked.read_text().splitlines()}
+
+        for args in (
+            ["pr", "comment", "1", "--body-file", str(note)],
+            ["pr", "comment", "1", "-F" + str(note)],
+            ["release", "edit", "fixture", "--notes-file=" + str(note)],
+            [*api, "--input", str(note)],
+            [*api, "-F", "body=@" + str(note)],
+            [*api, "--field=body=@" + str(note)],
+            ["workflow", "run", "fixture.yml", "-Fnote=@" + str(note)],
+            ["pr", "review", "1", "--approve", "--attach", str(note) + "#fixture"],
+            ["release", "upload", "fixture", str(note) + "#Notes"],
+            ["release", "create", "fixture", "--notes", "Ready.", "--", str(note)],
+            ["gist", "create", str(link)],
+            ["issue", "artifact", "create", "1", str(note) + "#Notes"],
+            ["ssh-key", "add", str(note)],
+            ["variable", "set", "--env-file", str(link)],
+        ):
+            with self.subTest(copy=args[:3]):
+                sent, checked_paths = run(args)
+                # What gh reads is what was checked, not the file as it is now.
+                self.assertEqual(sent["file"], "Ready for review.")
+                self.assertIn(os.path.normcase(os.path.normpath(sent["path"])), checked_paths)
+                # Same name, same option and label; another directory.
+                self.assertEqual(len(sent["argv"]), len(args))
+                changed = [(old, new) for old, new in zip(args, sent["argv"]) if old != new]
+                self.assertEqual(len(changed), 1)
+                old, new = changed[0]
+                named = link if str(link) in old else note
+                before, after = old.split(str(named), 1)
+                self.assertTrue(new.startswith(before) and new.endswith(named.name + after), new)
+                self.assertNotIn(str(self.base), new)
+        for args in ([*api, "-f", "title=fixture"], ["pr", "merge", "1", "--squash"]):
+            with self.subTest(stdin=args[:2]):
+                self.assertEqual(run(args)[0]["argv"], args)
+        # Standard input an option names: the checked copy of it, and nothing after.
+        for args in (["pr", "comment", "1", "--body-file", "-"], [*api, "--input=-"]):
+            with self.subTest(stdin=args[:2]):
+                sent, checked_paths = run(args)
+                self.assertEqual(sent["file"], self.report().decode())
+                self.assertIn(os.path.normcase(os.path.normpath(sent["path"])), checked_paths)
+
+    def test_github_cli_refuses_a_body_that_links_to_an_attachment(self):
+        # gh puts an upload in place of a body link to the attached file. It
+        # is given a copy under another path, so the link would stay as it is.
+        gh, marker, env = self.fake_gh()
+        work = self.base / "work"
+        (work / "docs").mkdir(parents=True)
+        shot = work / "shot.png"
+        shot.write_bytes(b"picture")
+        (work / "my shot.png").write_bytes(b"picture")
+        (work / "docs" / "near.png").write_bytes(b"picture")
+        (work / "docs" / "plan.md").write_text("Plan\n\n![flow](../shot.png)\n")
+        (work / "docs" / "near.md").write_text("See ![near](near.png).\n")
+        (work / "labels.md").write_text("![flow][shot]\n\n[shot]: ./shot.png\n")
+        (work / "quoted.md").write_text("> ![flow][shot]\n>\n> [shot]: ./shot.png\n")
+        (work / "plain.md").write_text("The picture is shot.png.\n")
+
+        # A path in a body is read from the working directory.
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(work)
+
+        def run(args, text=None):
+            marker.unlink(missing_ok=True)
+            if text is None:
+                return self.guarded_gh(gh, env, args)
+            # guarded_gh passes report() as standard input.
+            with mock.patch.object(self, "report", return_value=text.encode()):
+                return self.guarded_gh(gh, env, args, report_on_stdin=True)
+
+        for args, text in (
+            (["pr", "comment", "1", "--body", "See ![shot](shot.png).", "--attach", "shot.png"], None),
+            (["issue", "create", "--title", "fixture", "--body=![shot](./shot.png 'Shot')", "--attach=./shot.png#Shot"], None),
+            (["pr", "edit", "1", "-b[shot](<" + shot.as_posix() + ">)", "--attach", "shot.png"], None),
+            (["pr", "review", "1", "--approve", "--body", "![shot](docs/../shot.png)", "--attach", str(shot)], None),
+            (["issue", "comment", "1", "--body", "![shot](my%20shot.png)", "--attach", "my shot.png"], None),
+            (["issue", "comment", "1", "--body-file", "docs/plan.md", "--attach", "shot.png"], None),
+            (["issue", "comment", "1", "-Fdocs/near.md", "--attach", "docs/near.png"], None),
+            (["issue", "edit", "1", "--body-file", "labels.md", "--attach", "shot.png"], None),
+            (["issue", "edit", "1", "--body-file", "quoted.md", "--attach", "shot.png"], None),
+            (["issue", "comment", "1", "--body-file", "-", "--attach", "shot.png"], "![shot](shot.png)\n"),
+            (["issue", "artifact", "create", "1", "docs/plan.md", "--attach", "shot.png"], None),
+        ):
+            with self.subTest(refused=args[:4]):
+                proc = run(args, text)
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertFalse(marker.exists())
+                self.assertIn("The body links to a file that --attach names.", proc.stderr)
+                self.assertNotIn(str(self.base), proc.stderr)
+        # A file name in the text and a link to another file are sent.
+        for args, text in (
+            (["pr", "comment", "1", "--body", "The picture is shot.png.", "--attach", "shot.png"], None),
+            (["pr", "comment", "1", "--body", "![near](docs/near.png) ![far](https://example.com/shot.png)", "--attach", "shot.png"], None),
+            (["issue", "comment", "1", "--body-file", "plain.md", "--attach", "shot.png#Shot"], None),
+            (["issue", "artifact", "create", "1", "plain.md", "--attach", "shot.png"], None),
+        ):
+            with self.subTest(sent=args[:4]):
+                proc = run(args, text)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertTrue(marker.exists())
+                self.assertNotIn("--attach names", proc.stderr)
+
+        # A body of one long line with many links is read once, not once per link.
+        guard = load_checker("guard_gh")
+        started = time.monotonic()
+        self.assertFalse(guard.names_attachment([("[fixture](a" * 3000, None)], ["shot.png"]))
+        self.assertLess(time.monotonic() - started, 20)
+
+        # A link definition is found in a list item and under a label that
+        # holds a bracket; a destination, with ( ) pairs inside one another.
+        for text, name in (
+            ("- [shot]: shot.png", "shot.png"),
+            ("[a\\]b]: <shot.png>", "shot.png"),
+            ("![shot](a((b)).png)", "a((b)).png"),
+        ):
+            with self.subTest(linked=text):
+                self.assertTrue(guard.names_attachment([(text, None)], [name]))
+        self.assertFalse(guard.names_attachment([("see [shot]: shot.png", None)], ["shot.png"]))
+
+        # A link that does not hold the name of an attached file is not
+        # looked up: a body of many links costs one lookup, for the attachment.
+        many = " ".join("[fixture](a%d.png)" % number for number in range(2000))
+        with mock.patch.object(guard.os.path, "abspath", wraps=os.path.abspath) as lookup:
+            self.assertFalse(guard.names_attachment([(many, None)], ["shot.png"]))
+        self.assertEqual(lookup.call_count, 1)
+
+    @unittest.skipIf(os.name == "nt", "an argument there is text, never bytes")
+    def test_github_cli_checks_an_argument_that_is_not_utf8(self):
+        # A byte the locale's encoding does not have, as in a Latin-1 file name.
+        gh, marker, env = self.fake_gh()
+        proc = self.guarded_gh(gh, env, ["issue", "create", "--title", "caf\udce9 menu", "--body", "Ready."])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(marker.exists())
+
+    def test_github_cli_checks_text_in_every_sending_command(self):
+        gh, marker, env = self.fake_gh()
+        bad = self.report().decode()
+        report = self.base / "gitleaks.json"
+        report.write_text("[]")
+        note = self.base / "notes.txt"
+        note.write_text("Ready for review.")
+        clean_env = self.base / "clean.env"
+        clean_env.write_text("NOTE=ready\n")
+        api = ["api", "repos/fixture/project/issues"]
+
+        def refused(group, attempts):
+            for args in attempts:
+                with self.subTest(refused=group, args=args[:4]):
+                    marker.unlink(missing_ok=True)
+                    proc = self.guarded_gh(gh, env, args, report_on_stdin=True)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertFalse(marker.exists())
+                    self.assertIn("check failed.", proc.stderr)
+                    self.assertNotIn(str(self.base), proc.stderr)
+
+        def sent(group, attempts):
+            for args in attempts:
+                with self.subTest(sent=group, args=args[:4]):
+                    marker.unlink(missing_ok=True)
+                    proc = self.guarded_gh(gh, env, args)
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    self.assertTrue(marker.exists())
+                    self.assertEqual(proc.stdout.strip(), "published")
+
+        refused("an option of the group before the subcommand", [
+            ["issue", "--repo", "fixture/project", "create", "--title", "fixture", "--body", bad],
+            ["issue", "--repo=fixture/project", "create", "--title", "fixture", "--body", bad],
+            ["pr", "-R", "fixture/project", "comment", "1", "--body", bad],
+            ["pr", "-Rfixture/project", "comment", "1", "--body", bad],
+            ["pr", "-R", "fixture/project", "comment", "1", "--body-file", str(report)],
+        ])
+        refused("text and files of every sending subcommand", [
+            ["pr", "close", "1", "--comment", bad],
+            ["pr", "close", "1", "--comment=" + bad],
+            ["issue", "close", "1", "-c" + bad],
+            ["issue", "reopen", "1", "-c", bad],
+            ["pr", "merge", "1", "--squash", "--body", bad],
+            ["pr", "merge", "1", "--subject", bad],
+            ["pr", "merge", "1", "--body-file", str(report)],
+            ["pr", "merge", "1", "-F" + str(report)],
+            ["pr", "new", "--title", "fixture", "--body", bad],
+            ["pr", "revert", "1", "--body", bad],
+            ["pr", "edit", "1", "--body", bad],
+            ["issue", "edit", "1", "--title", bad],
+            ["pr", "review", "1", "--comment", "--body-file", str(report)],
+            ["pr", "review", "1", "--approve", "--attach", str(report) + "#fixture"],
+            ["release", "edit", "fixture", "--notes", bad],
+            ["release", "edit", "fixture", "-F", str(report)],
+            ["release", "create", "fixture", "-d", str(report), "--notes", "Ready."],
+            ["label", "create", "fixture", "--description", bad],
+            ["label", "edit", "fixture", "--name", bad],
+            ["variable", "set", "FIXTURE", "--body", bad],
+            ["variable", "set", "-f", str(report)],
+            ["variable", "set", "--env-file", str(report)],
+            ["workflow", "run", "fixture.yml", "-f", "note=" + bad],
+            ["workflow", "run", "fixture.yml", "--raw-field", "note=" + bad],
+            ["workflow", "run", "fixture.yml", "-F", "note=@" + str(report)],
+            [*api, "-Fbody=@" + str(report)],
+            ["repo", "create", "fixture", "--description", bad],
+            ["repo", "edit", "--description", bad],
+            ["repo", "deploy-key", "add", str(report)],
+            ["ssh-key", "add", str(report)],
+            ["agent-task", "create", "--from-file", str(report)],
+            ["discussion", "create", "--title", "fixture", "--body", bad],
+            ["run", "rerun", "1", "--job", bad],
+        ])
+        # The rest is refused for its shape; the text and the files are clean.
+        refused("grouped short options and -x=value", [
+            ["pr", "merge", "1", "-sF", str(note)],
+            ["pr", "merge", "1", "-sd"],
+            ["pr", "create", "--title", "fixture", "-dF", str(note)],
+            ["pr", "create", "--title", "fixture", "-db", "Ready."],
+            ["pr", "create", "--title", "fixture", "-lbFn"],
+            ["pr", "comment", "1", "-F=" + str(note)],
+            ["pr", "comment", "1", "-b=Ready."],
+            [*api, "-F=body=@" + str(note)],
+            [*api, "-iF", "body=@" + str(note)],
+        ])
+        refused("no value to check, or one gh reads from standard input", [
+            ["pr", "comment", "1", "--body-file"],
+            ["variable", "set", "FIXTURE"],
+            ["variable", "set", "FIXTURE", "--body", ""],
+            ["variable", "set", "FIXTURE", "-e", "production"],
+            ["variable", "set", "FIXTURE", "-eproduction"],
+            ["workflow", "run", "fixture.yml", "--json"],
+            ["workflow", "run", "fixture.yml", "-f", "labels[]"],
+            [*api, "-F", "labels"],
+            ["gist", "create"],
+            ["gist", "create", "-"],
+            ["gist", "create", "-d", "Fixture"],
+            ["ssh-key", "add", "--title", "fixture"],
+            ["agent-task", "create"],
+            ["release", "upload", "fixture", "-"],
+            [*api, "-F", "body=@-"],
+        ])
+        refused("an option before the command or the subcommand that would hide it", [
+            # gh reads -h as --homepage here and runs `repo create`.
+            ["repo", "-h", "list", "create", "fixture", "--public", "--source", str(self.base), "--push"],
+            ["-h", "fixture", "repo", "edit", "--description", "Fixture"],
+            # gh runs an alias after --help, -h or --version.
+            ["--help", "fixture-alias", "ready"],
+            ["-h", "fixture", "fixture-alias", "ready"],
+            ["--version", "fixture-alias", "ready"],
+            ["--help", "pr", "list"],
+            # gh runs an extension that `gh help` names, with the arguments after it.
+            ["help", "fixture-extension", "upload", str(note)],
+            ["help", "fixture-alias"],
+            ["help", "--all", "fixture-extension"],
+            ["help", "-h", "pr", "fixture-extension"],
+        ])
+        refused("files of an issue artifact", [
+            ["issue", "artifact", "create", "1", str(report)],
+            ["issue", "artifact", "new", "1", str(note), str(report) + "#Report"],
+            ["issue", "artifact", "create", "1", "-"],
+            ["issue", "artifact", "create", "1", str(self.base / "missing.txt")],
+            ["issue", "artifact", "edit", "1", "2", "--body-file", str(report)],
+        ])
+        refused("a command that is not listed", [
+            ["fixture-alias"],
+            ["fixture-alias", "--body", "Ready."],
+            ["co", "1"],
+            ["alias", "set", "fixture", "pr list"],
+            ["alias", "import", str(note)],
+            ["extension", "exec", "fixture", "ready"],
+            ["ext", "exec", "fixture"],
+            ["extension", "search", "fixture"],
+            ["issue", "fixture-verb", "1"],
+            ["gist", "edit", "fixture"],
+            ["pr"],
+            ["codespace"],
+            ["codespace", "create", "--display-name", "fixture"],
+            ["codespace", "edit", "--display-name", "fixture"],
+            ["codespace", "cp", str(note), "remote:"],
+            ["codespace", "ports", "forward", "80:80"],
+            ["codespace", "jupyter"],
+            ["codespace", "fixture-verb"],
+            ["cs", "ssh"],
+            ["cs", "code"],
+        ])
+        # gh hands what stands between a group and its subcommand to the
+        # subcommand: here the tag, a file and an option that names one.
+        refused("anything but a repository option before the subcommand", [
+            ["release", "--clobber", "fixture", "upload", str(note)],
+            ["gist", "--public", str(note), "create", str(note)],
+            ["release", "", "upload", "fixture", str(note)],
+            ["pr", "--body-file", str(note), "comment", "1"],
+            ["issue", "--title", "fixture", "create", "--body", "Ready."],
+        ])
+        # --base, --match-head-commit, -p and --label take a value, so gh reads
+        # the argument after the next one as an option of its own.
+        refused("a value or an operand written like an option that reads a file", [
+            ["pr", "edit", "1", "--base", "--title", "-F" + str(note)],
+            ["pr", "edit", "1", "--base", "--title", "--body-file=" + str(note)],
+            ["pr", "edit", "1", "--base", "--title", "--body-file", str(note)],
+            ["pr", "merge", "1", "--match-head-commit", "--subject", "-sF", str(note)],
+            ["pr", "merge", "1", "--match-head-commit", "--subject", "-sF" + str(note)],
+            ["pr", "edit", "1", "--base", "--", "-F" + str(note)],
+            ["pr", "edit", "1", "--base", "--", "--body-file", str(note)],
+            [*api, "-p", "-H", "-Fbody=@" + str(note)],
+            [*api, "-p", "-f", "--input=" + str(note)],
+            ["agent-task", "create", "--base", "-R", "--from-file", str(note)],
+            ["issue", "create", "--title", "fixture", "--label", "--body", "--template=" + str(note)],
+        ])
+        refused("a value or an operand written like an option that takes the commits or a local repository", [
+            ["repo", "create", "fixture", "--public", "-d", "--", "--source=" + str(self.base), "--push"],
+            ["repo", "create", "fixture", "--homepage", "--description", "--source=" + str(self.base)],
+            ["repo", "create", "fixture", "--homepage", "--description", "--source", str(self.base)],
+            ["repo", "create", "fixture", "--homepage", "--description", "--source=" + str(self.base), "--gitignore", "--description", "--push"],
+            ["repo", "new", "fixture", "--homepage", "--description", "-s" + str(self.base)],
+            ["repo", "new", "fixture", "--homepage", "--description", "-cs", str(self.base)],
+            ["pr", "create", "--title", "fixture", "--label", "--body", "--fill"],
+            ["pr", "create", "--title", "fixture", "--label", "--body", "--fill-verbose"],
+            ["pr", "create", "--title", "fixture", "--label", "--body", "-f"],
+            ["pr", "new", "--title", "fixture", "--label", "-b", "-df"],
+            ["pr", "create", "--title", "fixture", "--body", "Ready.", "--base", "--", "--fill-first"],
+        ])
+        # gh runs an alias the user set inside a group, as it runs one at the top.
+        refused("a subcommand of a group that is not listed", [
+            ["auth", "fixture-alias", str(note)],
+            ["auth"],
+            ["auth", "--hostname", "status", "fixture-alias", str(note)],
+            ["config", "fixture-alias"],
+            ["secret", "fixture-alias", "FIXTURE"],
+            ["search", "fixture-alias", "fixture"],
+            ["attestation", "fixture-alias", str(note)],
+            ["repo", "autolink", "fixture-alias", str(note)],
+            ["repo", "autolink"],
+            ["repo", "deploy-key", "fixture-alias", str(note)],
+            ["repo", "deploy-key", "--title", "add", "fixture-alias", str(note)],
+            ["repo", "gitignore", "fixture-alias"],
+            ["repo", "license", "fixture-alias"],
+            ["issue", "artifact", "fixture-alias", "1", str(note)],
+        ])
+        # A gh that does not have the short name runs an alias or an extension
+        # of that name, and `gh help <name>` runs the extension.
+        refused("a short name of a group that not every gh has", [
+            ["at", "verify", str(note), "--owner", "fixture"],
+            ["agent", "list"],
+            ["agents", "create", "Update the fixture"],
+            ["agent-tasks", "list"],
+            ["help", "at"],
+            ["help", "cs"],
+            ["help", "ext", "list"],
+        ])
+        refused("help for a group that not every gh has", [
+            ["help", "agent-task"],
+            ["help", "discussion", "create"],
+            ["help", "attestation", "verify", str(note)],
+            ["help", "project", "item-create"],
+            ["help", "ruleset"],
+        ])
+        refused("a body from a browser, an editor, a template or the commits", [
+            ["pr", "create", "--title", "fixture", "--body", "Ready.", "-w"],
+            ["pr", "create", "--title", "fixture", "--body", "Ready.", "-f"],
+            ["pr", "create", "--title", "fixture", "--body", "Ready.", "-T", str(note)],
+            ["pr", "comment", "1", "--body", "Ready.", "-e"],
+            ["issue", "create", "--title", "fixture", "--body", "Ready.", "-T", "bug.md"],
+            ["issue", "comment", "1", "--body", "Ready.", "--editor"],
+            ["issue", "comment", "1", "--body", "Ready.", "--web=false"],
+            ["gist", "create", str(note), "-w"],
+            ["repo", "create", "fixture", "--source", str(self.base), "--push"],
+            ["repo", "new", "fixture", "-s", str(self.base)],
+        ])
+        # A path that exists and is not a regular file cannot be read here and
+        # again, unchanged, by gh.
+        special = [self.base]
+        if hasattr(os, "mkfifo"):
+            special.append(self.base / "pipe")
+            os.mkfifo(special[-1])
+        if os.path.exists("/dev/stdin"):
+            special.append(Path("/dev/stdin"))
+        for path in special:
+            refused("not a regular file: " + path.name, [
+                ["pr", "merge", "1", "--body-file", str(path)],
+                ["pr", "comment", "1", "-F", str(path)],
+                ["pr", "comment", "1", "-F" + str(path)],
+                [*api, "--input", str(path)],
+                [*api, "-F", "body=@" + str(path)],
+                ["release", "edit", "fixture", "--notes-file", str(path)],
+                ["release", "upload", "fixture", str(path)],
+                ["gist", "create", str(path)],
+                ["variable", "set", "-f", str(path)],
+            ])
+        refused("what a read-only command sends", [
+            ["search", "issues", bad],
+            ["pr", "list", "--search", bad],
+            ["pr", "list", "--search=" + bad],
+            ["pr", "list", "-S" + bad],
+            ["issue", "view", bad],
+            ["browse", bad],
+            ["ruleset", "check", bad],
+            ["rs", "check", bad],
+            ["attestation", "verify", "fixture", "--owner", bad],
+            ["codespace", "list", "--repo", bad],
+        ])
+        sent("sending commands", [
+            ["issue", "--repo", "fixture/project", "create", "--title", "fixture", "--body", "Ready for review."],
+            ["pr", "-R", "fixture/project", "comment", "1", "--body", "Ready for review."],
+            ["pr", "-Rfixture/project", "comment", "1", "-bReady for review."],
+            ["pr", "close", "1", "--comment", "Replaced by a later change."],
+            ["pr", "close", "1"],
+            ["pr", "close", "1", "-d"],
+            ["issue", "close", "1", "-cDone."],
+            ["pr", "merge", "1", "--squash", "--body", "Ready for review."],
+            ["pr", "merge", "1", "--auto", "--squash", "--match-head-commit", "0123abc"],
+            ["pr", "merge", "1", "-s", "-d", "-F", str(note)],
+            ["pr", "merge", "1", "-F" + str(note)],
+            ["pr", "ready", "1"],
+            ["pr", "review", "1", "--comment", "--body-file", str(note)],
+            ["pr", "review", "1", "--approve"],
+            # A value may start with a dash or name an option.
+            ["pr", "create", "--title", "fixture", "--body", "- one, - two"],
+            ["pr", "comment", "1", "--body", "--web is an option"],
+            ["issue", "create", "--title", "-w", "--body", "Ready."],
+            ["issue", "create", "--title", "fixture", "--body", "- Fixed the pipe, - Tested"],
+            ["pr", "edit", "1", "--base", "main", "--title=-F is the short option"],
+            ["repo", "fork", "fixture/project", "--", "--depth", "1"],
+            ["project", "item-edit", "--id", "FIXTURE", "--field-id", "FIXTURE", "--text", "- [ ] second look"],
+            ["project", "item-edit", "--id", "FIXTURE", "--field", "Notes", "--value", "-w"],
+            ["project", "edit", "1", "--owner", "fixture", "--readme", "- Fixture board"],
+            ["release", "edit", "fixture", "--notes", "Ready for review."],
+            ["release", "create", "fixture", "-d", str(note), "--notes", "Ready."],
+            ["release", "create", "fixture", "--target", "main", "--title", "Fixture 1", "-nReady.", str(note) + "#Notes"],
+            ["release", "upload", "fixture", str(note), "--clobber"],
+            ["label", "create", "fixture", "--description", "Needs a second look", "-f"],
+            ["label", "create", "fixture", "-c", "ff0000", "-d", "Needs a second look"],
+            ["variable", "set", "FIXTURE", "--body", "ready"],
+            ["variable", "set", "FIXTURE", "-e", "production", "-b", "ready"],
+            ["variable", "set", "-f", str(clean_env)],
+            ["workflow", "run", "fixture.yml", "--ref", "main", "-f", "note=ready", "-F", "text=@" + str(note)],
+            ["workflow", "run", "fixture.yml"],
+            # A raw field sends "@name" as text; it names no file.
+            [*api, "-f", "body=@fixture please look"],
+            # An empty array in `api`: the one field that has no value.
+            [*api, "-F", "labels[]", "-f", "assignees[]"],
+            # A value that starts with a dash and names no such option.
+            ["repo", "create", "fixture", "--private", "--description=-s is short for --source"],
+            ["label", "create", "fixture", "--description", "-s"],
+            ["pr", "edit", "1", "--title", "-f"],
+            ["api", "-X", "POST", "repos/fixture/project/issues", "-f", "title=fixture", "-H", "Accept: application/json", "--jq", ".number"],
+            ["api", "repos/fixture/project/issues", "-XPOST", "-ftitle=fixture", "-i", "--paginate"],
+            ["repo", "create", "fixture", "--template", "fixture/base", "--description", "Fixture", "--private"],
+            ["repo", "deploy-key", "add", str(note), "--title", "fixture", "-w"],
+            ["repo", "deploy-key", "delete", "1"],
+            ["repo", "deploy-key", "ls"],
+            ["repo", "autolink", "view", "1"],
+            ["issue", "artifact", "list", "1"],
+            ["gist", "create", str(note), "-d", "Fixture"],
+            ["ssh-key", "add", str(note), "--title", "fixture"],
+            ["run", "rerun", "1", "--failed"],
+            ["cache", "delete", "1"],
+            ["alias", "delete", "fixture"],
+            ["agent-task", "create", "Update the fixture"],
+            ["extension", "install", "fixture/gh-fixture"],
+            # An empty body is a body: gh asks for nothing and reads nothing.
+            ["pr", "create", "--title", "fixture", "--body="],
+            ["release", "create", "fixture", "-R", "fixture/project", "--title", "fixture", "--notes", "", "--prerelease", "--", str(note)],
+            ["issue", "artifact", "create", "1", str(note) + "#Notes", "--type", "generic", "--name", "Notes"],
+            ["issue", "artifact", "create", "1", "https://example.com/design"],
+            ["issue", "comment", "1", "--delete-last", "--yes"],
+            ["--version"],
+            ["--help"],
+            ["help"],
+            ["help", "pr", "create"],
+            ["help", "formatting"],
+            ["help", "auth", "login"],
+        ])
+        sent("read-only commands, with --web, --template and grouped options", [
+            ["search", "issues", "fixture"],
+            ["pr", "list", "--search", "fixture"],
+            ["pr", "-R", "fixture/project", "view", "1"],
+            ["pr", "view", "1", "--web"],
+            ["pr", "list", "--json", "title", "--template", "{{range .}}{{.title}}{{end}}"],
+            ["pr", "list", "-L5"],
+            ["pr", "checkout", "1"],
+            ["pr", "co", "1"],
+            ["browse", "-n"],
+            ["ruleset", "view", "1"],
+            ["run", "list", "-b", "main"],
+            ["extension", "list"],
+            ["codespace", "list"],
+            ["codespace", "logs", "-c", "fixture"],
+            ["codespace", "delete", "--all"],
+            ["codespace", "rebuild"],
+            ["cs", "view"],
+            ["cs", "stop"],
+            ["search", "repos", "fixture", "--limit", "5"],
+            ["attestation", "verify", str(note), "--owner", "fixture"],
+            ["repo", "gitignore", "view", "Python"],
+            ["repo", "license", "ls"],
+        ])
+        sent("groups that are never checked: a secret value is meant to be one", [
+            ["secret", "set", "FIXTURE", "--body", bad],
+            ["auth", "status"],
+            ["auth", "--hostname", "github.com", "token"],
+            ["auth", "git-credential", "get"],
+            ["config", "get", "git_protocol"],
+            ["secret", "ls"],
+        ])
+
+
+def load_checker(name="check_scan_output"):
     import importlib.util
-    spec = importlib.util.spec_from_file_location("check_scan_output", ROOT / "scripts/check_scan_output.py")
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / (name + ".py"))
     module = importlib.util.module_from_spec(spec)
     # Leave no __pycache__ in scripts/; lint-docs treats it as an undocumented file.
     saved, sys.dont_write_bytecode = sys.dont_write_bytecode, True
