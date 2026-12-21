@@ -249,6 +249,10 @@ class PublicationTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 proc = self.file_status(text.encode())
                 self.assertEqual(proc.returncode, 0, proc.stderr)
+        # A long log of nested settings stays inside the decode allowance.
+        nested = json.dumps([{"name": "build", "steps": [{"run": ["make", "test"], "env": {"retries": 3}}] * 4}] * 500, indent=2)
+        proc = self.file_status(prefixed("2026-12-21T05:00:00.0000000Z ", nested).encode())
+        self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_long_lines_of_repeated_report_text_take_linear_time(self):
         tool = "git" + "leaks"
@@ -267,6 +271,10 @@ class PublicationTests(unittest.TestCase):
         started = time.monotonic()
         self.assertEqual(self.file_status(b'["a", ' * 9000).returncode, 2)
         self.assertEqual(self.file_status(b'> [\n' * 300 + b'> "a",\n' * 60000).returncode, 2)
+        # The characters before each line of a value count too: they are read on every try.
+        wide = b"p" * 1000
+        with self.subTest(kind="characters before each line"):
+            self.assertEqual(self.file_status((wide + b"[\n") * 200 + (wide + b'"a",\n') * 2000).returncode, 2)
         self.assertLess(time.monotonic() - started, 15)
         # A header counts after the repeats, and with a quote mark elsewhere on its line.
         header = name + ",Commit,File,Secret"
@@ -274,6 +282,21 @@ class PublicationTests(unittest.TestCase):
                      (name + ', "x", ') * 400 + header):
             with self.subTest(line=line[:40]):
                 self.assertEqual(self.file_status(line.encode()).returncode, 1)
+        # The first header on a line is read whole, quote marks or not; a field
+        # too long for the csv module or a line break before the comma hides no later header.
+        far = "Column," * 200 + "Secret"
+        hidden = {
+            "quote mark, far column": name + ',"x",' + far,
+            "quoted names, far column": '"' + name + '",' + '"Column",' * 200 + '"Fingerprint"',
+            "long field": "x " + name + "," + "y" * 140000 + " " + header,
+            "line break before the comma": "see " + name + "\n, " + header,
+        }
+        for kind, line in hidden.items():
+            with self.subTest(kind=kind):
+                self.assertEqual(self.file_status(line.encode()).returncode, 1)
+        self.assertEqual(self.file_status((name + ',"x",' + far).encode(), "run.sh").returncode, 1)
+        proc = self.file_status((name + "\n,Secret\n").encode())
+        self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_ordinary_text_and_binary_data_with_nul_bytes_pass(self):
         tool = "git" + "leaks"

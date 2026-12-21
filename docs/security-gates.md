@@ -790,7 +790,8 @@ file.
 A JSON value printed over several lines also counts when each of its lines
 starts with the same number of other characters, as in a quoted reply or a log
 with timestamps. Text with more unclosed JSON values than the check decodes
-(16 times the length of the text plus 4 MiB) cannot be checked: exit 2.
+(16 times the length of the text plus 4 MiB) cannot be checked: exit 2. A line
+of a value printed that way counts whole, and as 16 characters at least.
 
 Objects up to 64 MiB are inspected whole. A larger executable (ELF, Mach-O or
 PE) is read in 8 MiB chunks; each chunk carries the last unfinished line (at

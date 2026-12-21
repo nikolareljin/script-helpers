@@ -66,9 +66,10 @@ NATIVE_RESULT = re.compile(
 SOURCE_SUFFIXES = (".py", ".sh", ".ps1", ".yml", ".yaml")
 MARKER = re.compile(r"(?<!\w)SCRIPT_HELPERS_PRIVATE_SECURITY_REPORT_V1(?!\w)")
 CSV_HEADER = re.compile(r"""(?i)(?<!\w)["']?RuleID["']?\s*,""")
-# A CSV header with a quote mark after it on its line is read over at most
-# HEADER_MAX characters, so a long line that repeats the first column name
-# costs no read of the whole line each time.
+# The first CSV header on a line is read to the end of its line. A later one
+# with a quote mark after it is read over at most HEADER_MAX characters, so a
+# long line that repeats the first column name costs no read of the whole line
+# each time.
 HEADER_MAX = 1024
 LOCAL_REPORT = re.compile(r"\bLocal(?: security)? report:\s+(?:/[\w.~-]|[A-Za-z]:[\\/])")
 JSON_LINE_START = re.compile(r'(?m)^[ \t>]*(?P<json>[{\[])(?=[\s"{])')
@@ -77,6 +78,9 @@ JSON_ANYWHERE = re.compile(r'(?P<json>[{\[])(?=[\s"{])')
 # line starts with a string or a bracket.
 JSON_OPENS_LINES = re.compile(r"[ \t]*\r?\n")
 JSON_NEXT = tuple('"{[]}')
+# The least a line of such a value takes from the decode allowance: reading a
+# short line costs about as much as decoding this many characters.
+LINE_COST = 16
 FIELD = re.compile(r"""(?i)(?<![\w"'.-])(RuleID|Fingerprint|StartLine|finding_counts)\s*:""")
 # A native status after other text: with its level tag, or at the end of a
 # line after a separator, a closing bracket or a timestamp. After a word it is
@@ -1215,7 +1219,9 @@ def _json_lines(decoder, text, pos, allowance):
     lines that each begin with as many other characters as the line of pos
     (a quote mark, a log timestamp), or None.
 
-    Each try takes its length from allowance, as in _json_at.
+    Each line read takes its length from allowance, its first characters
+    included, and at least LINE_COST. A try reads as many lines again as the
+    one before, so a value costs about twice its lines at most.
     """
     rest = JSON_OPENS_LINES.match(text, pos + 1)
     if not rest:
@@ -1224,18 +1230,17 @@ def _json_lines(decoder, text, pos, allowance):
     width = pos - start
     if not text[start:pos].strip() or text[rest.end() + width:rest.end() + width + 64].lstrip(" \t")[:1] not in JSON_NEXT:
         return None
-    count = 8
+    lines, at, count = [text[pos]], rest.end(), 8
     while True:
         if allowance[0] <= 0:
             raise Unchecked()
-        lines, at = [text[pos]], rest.end()
         while at < len(text) and len(lines) <= count:
             end = text.find("\n", at)
             end = len(text) if end < 0 else end
             lines.append(text[at + width:end] if end - at > width else "")
+            allowance[0] -= max(end - at, LINE_COST)
             at = end + 1
         piece = "\n".join(lines)
-        allowance[0] -= len(piece)
         try:
             return decoder.raw_decode(piece)[0]
         except json.JSONDecodeError as exc:
@@ -1245,7 +1250,7 @@ def _json_lines(decoder, text, pos, allowance):
         except ValueError:
             # A number too long to convert.
             return None
-        count *= 8
+        count *= 2
 
 
 def _starts_line(text, pos):
@@ -1390,9 +1395,11 @@ def _inspect_text(name, text, source=False):
     for match in CSV_HEADER.finditer(text) if "ruleid" in lowered else ():
         if not anywhere and not _starts_line(text, match.start()):
             continue
-        if match.start() < covered:
+        # A line break between the name and its comma is no header line.
+        if match.start() < covered or "\n" in match.group() or "\r" in match.group():
             continue
-        if match.start() >= line_end:
+        first = match.start() >= line_end
+        if first:
             end = LINE_END.search(text, match.end())
             line_end = end.start() if end else len(text)
             quote = -1
@@ -1400,17 +1407,19 @@ def _inspect_text(name, text, source=False):
             quote = text.find('"', match.start(), line_end)
             quote = line_end if quote < 0 else quote
         if quote == line_end:
-            # No quote mark is left on the line: the names after a later match are among these.
-            candidate = text[match.start():line_end]
+            # No quote mark is left on the line, so every comma ends a field
+            # and the names after a later match are among these.
+            fields = text[match.start():line_end].split(",")
             covered = line_end
         else:
-            candidate = text[match.start():min(line_end, match.start() + HEADER_MAX)]
-        try:
-            columns = {field.strip().lower() for field in next(csv.reader([candidate]), [])}
-            if {"ruleid", "secret"} <= columns or {"ruleid", "fingerprint"} <= columns:
-                raise Refused(tool="Gitleaks")
-        except csv.Error:
-            pass
+            candidate = text[match.start():line_end if first else min(line_end, match.start() + HEADER_MAX)]
+            try:
+                fields = next(csv.reader([candidate]), [])
+            except csv.Error:
+                continue
+        columns = {field.strip().lower() for field in fields}
+        if {"ruleid", "secret"} <= columns or {"ruleid", "fingerprint"} <= columns:
+            raise Refused(tool="Gitleaks")
     for suite in re.finditer(r"<testsuites?\b[^>]{0,4096}>", text, re.I):
         tag = suite.group(0)
         identity = re.search(r'''\bname\s*=\s*["'](gitleaks|foxguard)["']''', tag, re.I)
