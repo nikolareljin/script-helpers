@@ -70,11 +70,12 @@ LOCAL_REPORT = re.compile(r"\bLocal(?: security)? report:\s+(?:/[\w.~-]|[A-Za-z]
 JSON_LINE_START = re.compile(r'(?m)^[ \t>]*(?P<json>[{\[])(?=[\s"{])')
 JSON_ANYWHERE = re.compile(r'(?P<json>[{\[])(?=[\s"{])')
 FIELD = re.compile(r"""(?i)(?<![\w"'.-])(RuleID|Fingerprint|StartLine|finding_counts)\s*:""")
-# A native status after other text: with its level tag, or at the end of a line.
+# A native status after other text: with its level tag, or after "=" or ":" at
+# the end of a line. A sentence that ends with the same words is prose.
 NATIVE_TAGGED = re.compile(
     r"(?<!\w)(?:INF|WRN|ERR)[ \t]+(?i:no leaks found|leaks found\s*:\s*\d+|\d+\s+leaks? found)\b"
 )
-NATIVE_BARE = re.compile(r"(?i)(?<!\w)(?:no leaks found\.?|leaks found\s*:\s*\d+|\d+\s+leaks? found)\s*$")
+NATIVE_BARE = re.compile(r"(?i)[=:][ \t]*(?:no leaks found\.?|leaks found\s*:\s*\d+|\d+\s+leaks? found)\s*$")
 # Field names and native statuses count after at most PREFIX_MAX printable
 # characters on their line, so pooled strings in an executable are not a report.
 PREFIX_MAX = 256

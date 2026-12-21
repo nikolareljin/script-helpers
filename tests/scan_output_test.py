@@ -224,6 +224,7 @@ class PublicationTests(unittest.TestCase):
             "inline json": b'A={"name": "build", "items": [1, 2]} and B=[ "x" ]\n',
             "memory check": b"A=valgrind: no " + b"leaks found\n",
             "one field": (tool + " setup\nThe key Fingerprint: is shown in the settings page.\n").encode(),
+            "sentence": ("The hook passes when " + tool + " reports no " + "leaks found.\n").encode(),
             "strings in a binary": (b"\x01\x02" + tool.encode() + b"\0" + b"x" * 300 + b"RuleID: %s\0" + b"y" * 300
                                     + b"Fingerprint: %s\0\x03"),
             "random bytes": noise.replace(b"{", b"").replace(b"[", b""),
