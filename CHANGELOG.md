@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Fixed
+
+- **`check_scan_output.py` decodes UTF-16 without a byte order mark and NUL-padded input.** Data with NUL bytes is read a second and third time: as UTF-16, with the byte order taken from where the NUL bytes sit, and with the NUL bytes removed (padding, UTF-32). Every reading gets every check, and the notice names the tool. Outside `.py`, `.sh`, `.ps1`, `.yml` and `.yaml` files, report content also counts after other text on its line: JSON, the CSV header, the report marker and a local report path anywhere; two different native field names, or a native status line, after at most 256 printable characters. In a file above 64 MiB the report-key scan reads UTF-16 and NUL-padded data too. A failed JSON decode is tried on a short piece first, so data that only looks like JSON costs no line count of the whole file. Data with NUL bytes takes up to twice as long to check. Tests: `test_utf16_without_bom_and_nul_padded_reports_are_refused`, `test_utf16_without_bom_report_names_its_tool`, `test_report_after_other_text_on_its_line_is_refused` and `test_report_keys_in_utf16_or_nul_padded_data_are_incomplete` in `tests/scan_output_test.py`, each of which fails without the fix, and `test_ordinary_text_and_binary_data_with_nul_bytes_pass`.
+
 ## 2026-12-08 — v0.68.1
 
 ### Fixed

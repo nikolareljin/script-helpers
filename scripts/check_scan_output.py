@@ -61,6 +61,26 @@ NATIVE_RESULT = re.compile(
     r"(?i)^(?:\d{1,2}:\d{2}(?::\d{2})?(?:AM|PM)?\s+)?"
     r"(?:(?:INF|WRN|ERR)\s+)?(?:no leaks found\.?|leaks found\s*:\s*\d+|\d+\s+leaks? found)\s*$"
 )
+# Files where a statement names the scanner without being its output. In these a
+# report counts only at the start of a line; elsewhere it counts after other text too.
+SOURCE_SUFFIXES = (".py", ".sh", ".ps1", ".yml", ".yaml")
+MARKER = re.compile(r"(?<!\w)SCRIPT_HELPERS_PRIVATE_SECURITY_REPORT_V1(?!\w)")
+CSV_HEADER = re.compile(r"""(?i)(?<!\w)["']?RuleID["']?\s*,""")
+LOCAL_REPORT = re.compile(r"\bLocal(?: security)? report:\s+(?:/[\w.~-]|[A-Za-z]:[\\/])")
+JSON_LINE_START = re.compile(r'(?m)^[ \t>]*(?P<json>[{\[])(?=[\s"{])')
+JSON_ANYWHERE = re.compile(r'(?P<json>[{\[])(?=[\s"{])')
+FIELD = re.compile(r"""(?i)(?<![\w"'.-])(RuleID|Fingerprint|StartLine|finding_counts)\s*:""")
+# A native status after other text: with its level tag, or at the end of a line.
+NATIVE_TAGGED = re.compile(
+    r"(?<!\w)(?:INF|WRN|ERR)[ \t]+(?i:no leaks found|leaks found\s*:\s*\d+|\d+\s+leaks? found)\b"
+)
+NATIVE_BARE = re.compile(r"(?i)(?<!\w)(?:no leaks found\.?|leaks found\s*:\s*\d+|\d+\s+leaks? found)\s*$")
+# Field names and native statuses count after at most PREFIX_MAX printable
+# characters on their line, so pooled strings in an executable are not a report.
+PREFIX_MAX = 256
+PREFIX_BREAK = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\ufffd]")
+# The characters str.splitlines ends a line at.
+LINE_END = re.compile(r"[\n\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
 MIB = 1024 * 1024
 # Objects up to LIMIT are inspected whole (text, JSON, archives). Larger binary
 # executables up to MAX_BYTES are streamed in CHUNK pieces; see inspect_large.
@@ -1012,7 +1032,10 @@ def inspect_large(name, f):
         window = carry + chunk
         base = pos - len(window)
         # The carry holds the start of any signature or line cut at the chunk boundary.
-        if STREAM_JSON_REPORT.search(window) and "possible report data" not in reasons:
+        # Keys in UTF-16 or NUL-padded data are found with the NUL bytes removed.
+        if "possible report data" not in reasons and (
+                STREAM_JSON_REPORT.search(window)
+                or b"\0" in window and STREAM_JSON_REPORT.search(window.translate(None, b"\0"))):
             reasons.append("possible report data")
         for match in STREAM_PACKED.finditer(window) if decoding else ():
             offset = base + match.start()
@@ -1088,8 +1111,7 @@ def inspect(name, raw, depth=0, text_only=False, binary=False, member=None):
             opaque_in_binary(name, raw, "a split part that does not decode alone")
             return False
     except Refused as exc:
-        if exc.tool == "Security":
-            text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8", errors="replace")
+        for text in _texts(raw) if exc.tool == "Security" else ():
             identity = re.search(r'"(?:name|tool|scanner)"\s*:\s*"(gitleaks|foxguard)"', text, re.I)
             hint = identity or TOOL.search(name) or TOOL.search(text)
             if hint:
@@ -1097,7 +1119,81 @@ def inspect(name, raw, depth=0, text_only=False, binary=False, member=None):
                 exc.tool = "Gitleaks" if label.lower() == "gitleaks" else "Foxguard"
             elif '"RuleID"' in text:
                 exc.tool = "Gitleaks"
+            if exc.tool != "Security":
+                break
         raise
+
+
+def _utf16_without_bom(raw):
+    """The codec of UTF-16 text that has no byte order mark, from where its NUL bytes sit, or None."""
+    pairs = len(raw) // 2
+    even, odd = raw[0::2].count(0), raw[1::2].count(0)
+    high, low, codec = (odd, even, "utf-16-le") if odd >= even else (even, odd, "utf-16-be")
+    return codec if pairs and high * 5 >= pairs and low * 10 <= high else None
+
+
+def _texts(raw):
+    """Yield every reading of raw as text, one at a time.
+
+    The first is UTF-8, or UTF-16 by its byte order mark. Data with NUL bytes
+    is also read as UTF-16 without a mark, and with the NUL bytes removed
+    (padding, UTF-32, UTF-16 at an odd offset).
+    """
+    marked = raw[:2] in (b"\xff\xfe", b"\xfe\xff")
+    try:
+        text = raw.decode("utf-16" if marked else "utf-8-sig")
+    except UnicodeError:
+        # Binary blobs are still searched for embedded scanner output.
+        text = raw.decode("utf-8", errors="replace")
+    yield text
+    del text
+    if b"\0" not in raw:
+        return
+    codec = None if marked else _utf16_without_bom(raw)
+    if codec:
+        yield raw.decode(codec, errors="replace").replace("\0", "")
+    bare = raw.translate(None, b"\0")
+    for mark in (b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe\xff"):
+        if bare.startswith(mark):
+            bare = bare[len(mark):]
+    yield bare.decode("utf-8", errors="replace")
+
+
+def _prefix(text, pos):
+    """The text before pos on its line when it is short and printable, else None."""
+    floor = max(0, pos - PREFIX_MAX - 1)
+    start = max(text.rfind("\n", floor, pos), text.rfind("\r", floor, pos)) + 1
+    if start == 0 and floor > 0:
+        return None
+    prefix = text[start:pos]
+    return None if PREFIX_BREAK.search(prefix) else prefix
+
+
+def _json_at(decoder, text, start):
+    """decoder.raw_decode(text, start), on no more of text than the value needs.
+
+    A failed decode counts the lines of everything it was given, so data that
+    only looks like JSON is tried on a short piece first. The piece grows while
+    the failure is at its end, where a longer piece could decode.
+    """
+    size = 4096
+    while True:
+        piece = text[start:start + size]
+        try:
+            value, end = decoder.raw_decode(piece)
+            return value, start + end
+        except json.JSONDecodeError as exc:
+            cut_short = exc.pos >= len(piece) - 16 or exc.msg.startswith("Unterminated string")
+            if start + size >= len(text) or not cut_short:
+                raise
+        size *= 16
+
+
+def _starts_line(text, pos):
+    """True when only spaces, tabs, quote marks (>) or a byte order mark precede pos on its line."""
+    while pos and text[pos - 1] in " \t>\ufeff":
+        pos -= 1
+    return pos == 0 or LINE_END.match(text, pos - 1) is not None
 
 
 def _decompressed_name(member):
@@ -1213,17 +1309,24 @@ def _inspect(name, raw, depth=0, text_only=False, binary=False, member=None):
         except (OSError, ValueError, tarfile.TarError):
             raise Unchecked() from None
         return True
-    try:
-        text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
-    except UnicodeError:
-        # Binary blobs are still searched for embedded scanner output.
-        text = raw.decode("utf-8", errors="replace")
+    for text in _texts(raw):
+        _inspect_text(name, text)
+
+
+def _inspect_text(name, text):
+    anywhere = not name.endswith(SOURCE_SUFFIXES)
     if re.search(r"(?m)^[ \t>]*SCRIPT_HELPERS_PRIVATE_SECURITY_REPORT_V1[ \t]*\r?$", text):
         raise Refused()
-    for line in text.splitlines():
-        candidate = line.lstrip(" \t>\ufeff")
-        if not re.match(r'(?i)["\']?RuleID["\']?\s*,', candidate):
+    # A substring test first: these patterns have no literal start, and a
+    # search of each over a large binary costs more than the rest of the check.
+    lowered = text.lower()
+    if anywhere and "SCRIPT_HELPERS_PRIVATE_SECURITY_REPORT_V1" in text and MARKER.search(text):
+        raise Refused()
+    for match in CSV_HEADER.finditer(text) if "ruleid" in lowered else ():
+        if not anywhere and not _starts_line(text, match.start()):
             continue
+        end = LINE_END.search(text, match.end())
+        candidate = text[match.start():end.start() if end else len(text)]
         try:
             columns = {field.strip().lower() for field in next(csv.reader([candidate]), [])}
             if {"ruleid", "secret"} <= columns or {"ruleid", "fingerprint"} <= columns:
@@ -1236,43 +1339,71 @@ def _inspect(name, raw, depth=0, text_only=False, binary=False, member=None):
         count = re.search(r'''\b(?:tests|failures)\s*=\s*["']\d+["']''', tag, re.I)
         if identity and count:
             raise Refused(tool="Gitleaks" if identity.group(1).lower() == "gitleaks" else "Foxguard")
+    # A value inside one already decoded was checked with it.
+    decoded = 0
     try:
         if structured(json.loads(text)):
             raise Refused()
+        decoded = len(text)
     except RecursionError:
         raise Unchecked() from None
     except ValueError:
         pass
     decoder = json.JSONDecoder()
-    for match in re.finditer(r'(?m)^[ \t>]*(?P<json>[{\[])(?=[\s"{])', text):
+    values = JSON_ANYWHERE if anywhere else JSON_LINE_START
+    for match in values.finditer(text) if "{" in text or "[" in text else ():
+        if match.start("json") < decoded:
+            continue
         try:
-            value, _ = decoder.raw_decode(text, match.start("json"))
+            value, decoded = _json_at(decoder, text, match.start("json"))
             if structured(value):
                 raise Refused()
         except RecursionError:
             raise Unchecked() from None
         except ValueError:
             continue
-    text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
+    if "\x1b" in text:
+        text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
+        lowered = text.lower()
     if re.search(r"(?m)^\s*Local(?: security)? report:\s+(?:/|[A-Za-z]:[\\/])", text):
         raise Refused()
+    if anywhere and "report:" in text and LOCAL_REPORT.search(text):
+        raise Refused()
+    status_text = anywhere and "found" in lowered
+    named = status_text and "gitleaks" in lowered
     for line in text.splitlines():
         if not RESULT.search(line) and not NATIVE_RESULT.search(line.lstrip(" \t>")):
+            status = NATIVE_TAGGED.search(line) if status_text else None
+            status = status or (NATIVE_BARE.search(line) if named else None)
+            if status and _prefix(line, status.start()) is not None:
+                raise Refused()
             continue
         # Executable statements describe the scanner; their output is checked
         # separately. This is not a directory exemption for source or tests.
         stripped = line.lstrip()
-        if name.endswith((".py", ".sh", ".ps1", ".yml", ".yaml")) and re.match(
+        if not anywhere and re.match(
             r"(?:(?:[0-9]+|\*)\)\s*)?(?:print\(|echo |printf |grep |expect |"
             r"log_info |log_warn |[rubfRUBF]{0,2}[\"']|"
             r"(?:if |elif |\[\[).*|[A-Za-z_][A-Za-z_0-9]*=)", stripped
         ):
             continue
         raise Refused()
-    if TOOL.search(text) and re.search(
+    if not ("gitleaks" in lowered or "foxguard" in lowered):
+        return
+    if not any(field in lowered for field in ("ruleid", "fingerprint", "startline", "finding_counts")):
+        return
+    if re.search(
         r"(?im)^[ \t>]*(?:\[sensitive\]\s+gitleaks:\s*)?(?:RuleID|Fingerprint|StartLine|finding_counts)\s*:", text
     ):
         raise Refused()
+    if anywhere:
+        # After other text one field name is prose; two different ones are a report.
+        fields = set()
+        for match in FIELD.finditer(text):
+            if _prefix(text, match.start()) is not None:
+                fields.add(match.group(1).lower())
+                if len(fields) > 1:
+                    raise Refused()
 
 
 def check_blob(repo, oid, path, seen):

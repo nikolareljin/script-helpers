@@ -153,6 +153,89 @@ class PublicationTests(unittest.TestCase):
         self.check("--staged", expected=1)
         self.check("--stdin", text="\x1b[31m" + "fox" + "guard: 19 findings\x1b[0m", expected=1)
 
+    def encoded_reports(self):
+        tool = "fox" + "guard"
+        return {
+            "json": self.report().decode(),
+            "json lines": json.dumps(json.loads(self.report()), indent=2),
+            "summary": tool + ": 19 findings",
+            "marker": "SCRIPT_HELPERS_PRIVATE_" + "SECURITY_REPORT_V1\nordinary diagnostics\n",
+            "csv": "Rule" + "ID,Secret,Fingerprint,File\n",
+            "status": "11:00AM INF no " + "leaks found",
+            "path": "Local security " + "report: /var/tmp/checks/report.txt\n",
+            "junit": '<testsuites><testsuite name="' + tool + '" tests="' + str(0) + '"/></testsuites>',
+        }
+
+    def file_status(self, data, name="notes.txt"):
+        path = self.base / name
+        path.write_bytes(data)
+        return self.check("--file", str(path), expected=None)
+
+    def test_utf16_without_bom_and_nul_padded_reports_are_refused(self):
+        forms = {
+            "utf-16-le": lambda text: text.encode("utf-16-le"),
+            "utf-16-be": lambda text: text.encode("utf-16-be"),
+            "utf-32 with bom": lambda text: text.encode("utf-32"),
+            "leading nul": lambda text: b"\0\0\0" + text.encode(),
+            "nul on each line": lambda text: b"\n".join(b"\0" + line for line in text.encode().split(b"\n")),
+            "nul then utf-16-le": lambda text: b"\0\0" + text.encode("utf-16-le"),
+        }
+        for kind, text in self.encoded_reports().items():
+            for form, encode in forms.items():
+                with self.subTest(kind=kind, form=form):
+                    proc = self.file_status(encode(text))
+                    self.assertEqual(proc.returncode, 1, proc.stderr)
+        # Characters outside ASCII do not hide the structure.
+        report = json.loads(self.report())
+        report["findings"] = [{"message": "caf\u00e9 \u2200 \u4e2d"}]
+        for codec in ("utf-16-le", "utf-16-be"):
+            with self.subTest(codec=codec):
+                self.assertEqual(self.file_status(json.dumps(report, ensure_ascii=False).encode(codec)).returncode, 1)
+        self.stage("notes.md", self.report().decode().encode("utf-16-le"))
+        self.check("--staged", expected=1)
+        self.check("--stdin", text="\0" + self.report().decode(), expected=1)
+
+    def test_utf16_without_bom_report_names_its_tool(self):
+        proc = self.file_status(self.report().decode().encode("utf-16-le"))
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("Fox" + "guard check failed.", proc.stderr)
+
+    def test_report_after_other_text_on_its_line_is_refused(self):
+        for kind, text in self.encoded_reports().items():
+            for prefix in ("A=", "value: ", "x = "):
+                with self.subTest(kind=kind, prefix=prefix):
+                    self.assertEqual(self.file_status((prefix + text).encode()).returncode, 1)
+            with self.subTest(kind=kind, form="utf-16-le"):
+                self.assertEqual(self.file_status(("A=" + text).encode("utf-16-le")).returncode, 1)
+        tool = "git" + "leaks"
+        self.check("--stdin", text=tool + "\nA=no " + "leaks found\n", expected=1)
+        self.check("--stdin", text=tool + "\nA=RuleID: fixture B=Fingerprint: REDACTED\n", expected=1)
+
+    def test_ordinary_text_and_binary_data_with_nul_bytes_pass(self):
+        tool = "git" + "leaks"
+        prose = "Release notes\nThe build uses " + tool + " and " + "fox" + "guard in CI.\nSettings: {\"retries\": 3}\n"
+        noise = random.Random(7).randbytes(1 << 16) if hasattr(random.Random, "randbytes") else os.urandom(1 << 16)
+        clean = {
+            "utf-16-le": prose.encode("utf-16-le"),
+            "utf-16-be": prose.encode("utf-16-be"),
+            "utf-32": prose.encode("utf-32"),
+            "nul padded": b"\0\0" + prose.encode() + b"\0" * 64,
+            "inline json": b'A={"name": "build", "items": [1, 2]} and B=[ "x" ]\n',
+            "memory check": b"A=valgrind: no " + b"leaks found\n",
+            "one field": (tool + " setup\nThe key Fingerprint: is shown in the settings page.\n").encode(),
+            "strings in a binary": (b"\x01\x02" + tool.encode() + b"\0" + b"x" * 300 + b"RuleID: %s\0" + b"y" * 300
+                                    + b"Fingerprint: %s\0\x03"),
+            "random bytes": noise.replace(b"{", b"").replace(b"[", b""),
+        }
+        for kind, data in clean.items():
+            with self.subTest(kind=kind):
+                proc = self.file_status(data)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+        # A statement in source is not a report; a report at the start of a line still is.
+        self.assertEqual(self.file_status(b"    return json.dumps(" + self.report() + b").encode()\n", "build.py").returncode, 0)
+        self.assertEqual(self.file_status(b"report=$(sed -n 's/^.*Local " + b"report: //p' out)\n", "run.sh").returncode, 0)
+        self.assertEqual(self.file_status(self.report().decode().encode("utf-16-le"), "build.py").returncode, 1)
+
     def test_archive_inspection_and_encrypted_failure(self):
         raw = io.BytesIO()
         with zipfile.ZipFile(raw, "w") as archive:
@@ -646,6 +729,16 @@ class LargeFileTests(unittest.TestCase):
         harmless = gzip.compress(b"plain asset\n" * 1000)
         path = self.sparse("service", 65 * MIB, at=30 * MIB, data=harmless + b"\x1f\x8b\x08\x99junk PK\x03\x04junk ustar")
         self.assertEqual(self.status("--file", str(path)), 0)
+
+    def test_report_keys_in_utf16_or_nul_padded_data_are_incomplete(self):
+        keys = '"finding_' + 'counts": 0'
+        for form, data in (("utf-8", keys.encode()), ("utf-16-le", keys.encode("utf-16-le")),
+                           ("utf-16-be", keys.encode("utf-16-be")), ("nul padded", b"\0\0".join(keys.encode()[i:i + 3] for i in range(0, len(keys), 3)))):
+            with self.subTest(form=form):
+                path = self.sparse("service", 65 * MIB, at=9 * MIB, data=data)
+                proc = self.run_check("--file", str(path))
+                self.assertEqual(proc.returncode, 3, proc.stderr)
+                self.assertIn("possible report data", proc.stderr)
 
     def test_result_across_chunk_boundary_is_found(self):
         # The line starts 10 bytes before the first 8 MiB boundary.
