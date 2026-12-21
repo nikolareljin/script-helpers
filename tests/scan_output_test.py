@@ -722,6 +722,12 @@ class PublicationTests(unittest.TestCase):
                 self.assertTrue(marker.exists())
                 self.assertNotIn("--attach names", proc.stderr)
 
+        # A body of one long line with many links is read once, not once per link.
+        guard = load_checker("guard_gh")
+        started = time.monotonic()
+        self.assertFalse(guard.names_attachment([("[fixture](a" * 12000, None)], ["shot.png"]))
+        self.assertLess(time.monotonic() - started, 20)
+
     @unittest.skipIf(os.name == "nt", "an argument there is text, never bytes")
     def test_github_cli_checks_an_argument_that_is_not_utf8(self):
         # A byte the locale's encoding does not have, as in a Latin-1 file name.
@@ -1097,9 +1103,9 @@ class PublicationTests(unittest.TestCase):
         ])
 
 
-def load_checker():
+def load_checker(name="check_scan_output"):
     import importlib.util
-    spec = importlib.util.spec_from_file_location("check_scan_output", ROOT / "scripts/check_scan_output.py")
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / (name + ".py"))
     module = importlib.util.module_from_spec(spec)
     # Leave no __pycache__ in scripts/; lint-docs treats it as an undocumented file.
     saved, sys.dont_write_bytecode = sys.dont_write_bytecode, True

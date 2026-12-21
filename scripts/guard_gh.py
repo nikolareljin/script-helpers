@@ -203,28 +203,25 @@ def private_copy(source, temp):
     return str(target)
 
 
+# Where a link destination starts in Markdown: after `](` and after `[label]:`.
+LINK_START = re.compile(r"\]\(\s*|^ {0,3}\[[^\]\n]+\]:\s*", re.M)
+# A destination without angle brackets: no space, and one level of ( ) pairs.
+LINK_TARGET = re.compile(r"(?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\])*\))*")
+# No path is longer; a body of one long line is then read once, not once per link.
+LINK_LENGTH = 4096
+
+
 def link_targets(text):
     """The link destinations in Markdown text, as gh finds them: `](target)`,
     `](<target>)` and `[label]: target`."""
-    for match in re.finditer(r"\]\(\s*|^ {0,3}\[[^\]\n]+\]:\s*", text, re.M):
-        start = end = match.end()
+    for match in LINK_START.finditer(text):
+        start = match.end()
         if text.startswith("<", start):
-            end = text.find(">", start)
+            end = text.find(">", start, start + LINK_LENGTH)
             if end > start:
                 yield text[start + 1:end]
-            continue
-        depth = 0
-        while end < len(text) and not text[end].isspace():
-            if text[end] == "\\":
-                end += 1
-            elif text[end] == "(":
-                depth += 1
-            elif text[end] == ")":
-                if not depth:
-                    break
-                depth -= 1
-            end += 1
-        yield text[start:end]
+        else:
+            yield LINK_TARGET.match(text, start, start + LINK_LENGTH).group()
 
 
 def names_attachment(bodies, attached):
@@ -233,7 +230,7 @@ def names_attachment(bodies, attached):
     another path. `bodies` holds (text, directory of the body file or None)."""
     wanted = {os.path.normcase(os.path.abspath(name)) for name in attached}
     for text, folder in bodies:
-        for target in link_targets(text):
+        for target in set(link_targets(text)):
             plain = re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", target)
             for name in {target, plain, unquote(plain, errors="surrogateescape")}:
                 # gh reads a path in a body file from the file's directory, then from here.
