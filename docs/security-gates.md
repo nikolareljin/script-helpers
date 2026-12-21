@@ -787,6 +787,11 @@ line. A file with one of those suffixes is source only without NUL bytes or
 with a byte order mark: its other readings follow the rule for every other
 file.
 
+A JSON value printed over several lines also counts when each of its lines
+starts with the same number of other characters, as in a quoted reply or a log
+with timestamps. Text with more unclosed JSON values than the check decodes
+(16 times the length of the text plus 4 MiB) cannot be checked: exit 2.
+
 Objects up to 64 MiB are inspected whole. A larger executable (ELF, Mach-O or
 PE) is read in 8 MiB chunks; each chunk carries the last unfinished line (at
 most 64 KiB) into the next, so a result line that crosses a chunk boundary is

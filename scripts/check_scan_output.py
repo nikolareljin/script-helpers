@@ -66,9 +66,17 @@ NATIVE_RESULT = re.compile(
 SOURCE_SUFFIXES = (".py", ".sh", ".ps1", ".yml", ".yaml")
 MARKER = re.compile(r"(?<!\w)SCRIPT_HELPERS_PRIVATE_SECURITY_REPORT_V1(?!\w)")
 CSV_HEADER = re.compile(r"""(?i)(?<!\w)["']?RuleID["']?\s*,""")
+# A CSV header with a quote mark after it on its line is read over at most
+# HEADER_MAX characters, so a long line that repeats the first column name
+# costs no read of the whole line each time.
+HEADER_MAX = 1024
 LOCAL_REPORT = re.compile(r"\bLocal(?: security)? report:\s+(?:/[\w.~-]|[A-Za-z]:[\\/])")
 JSON_LINE_START = re.compile(r'(?m)^[ \t>]*(?P<json>[{\[])(?=[\s"{])')
 JSON_ANYWHERE = re.compile(r'(?P<json>[{\[])(?=[\s"{])')
+# A value printed over several lines: the bracket ends its line, and the next
+# line starts with a string or a bracket.
+JSON_OPENS_LINES = re.compile(r"[ \t]*\r?\n")
+JSON_NEXT = tuple('"{[]}')
 FIELD = re.compile(r"""(?i)(?<![\w"'.-])(RuleID|Fingerprint|StartLine|finding_counts)\s*:""")
 # A native status after other text: with its level tag, or at the end of a
 # line after a separator, a closing bracket or a timestamp. After a word it is
@@ -77,7 +85,7 @@ NATIVE_TAGGED = re.compile(
     r"(?<!\w)(?:INF|WRN|ERR)[ \t]+(?i:no leaks found|leaks found\s*:\s*\d+|\d+\s+leaks? found)\b"
 )
 NATIVE_BARE = re.compile(
-    r"(?i)(?:[=:|>\])}#*-][ \t]*|(?<![\w.])\d[\dT:.Z+-]*(?:AM|PM)?[ \t]+)"
+    r"(?i)(?:[=:|>\])}#*-][ \t]*|(?<![\w.])\d[\dT:.Z+-]{0,40}(?:AM|PM)?[ \t]+)"
     r"(?:no leaks found\.?|leaks found\s*:\s*\d+|\d+\s+leaks? found)\s*$"
 )
 # Field names and native statuses count after at most PREFIX_MAX printable
@@ -1174,24 +1182,70 @@ def _prefix(text, pos):
     return None if PREFIX_BREAK.search(prefix) else prefix
 
 
-def _json_at(decoder, text, start):
+def _json_at(decoder, text, start, allowance):
     """decoder.raw_decode(text, start), on no more of text than the value needs.
 
     A failed decode counts the lines of everything it was given, so data that
     only looks like JSON is tried on a short piece first. The piece grows while
     the failure is at its end, where a longer piece could decode.
+
+    allowance[0] is the number of characters left to decode in text. Each try
+    takes what it read from it, so values that never close cost a multiple of
+    the text and no more. Text that uses it up is not checked: Unchecked.
     """
     size = 4096
     while True:
+        if allowance[0] <= 0:
+            raise Unchecked()
         piece = text[start:start + size]
         try:
             value, end = decoder.raw_decode(piece)
+            allowance[0] -= end
             return value, start + end
         except json.JSONDecodeError as exc:
+            allowance[0] -= exc.pos + 1
             cut_short = exc.pos >= len(piece) - 16 or exc.msg.startswith("Unterminated string")
             if start + size >= len(text) or not cut_short:
                 raise
         size *= 16
+
+
+def _json_lines(decoder, text, pos, allowance):
+    """The JSON value that opens at pos, ends its line there and goes on over
+    lines that each begin with as many other characters as the line of pos
+    (a quote mark, a log timestamp), or None.
+
+    Each try takes its length from allowance, as in _json_at.
+    """
+    rest = JSON_OPENS_LINES.match(text, pos + 1)
+    if not rest:
+        return None
+    start = text.rfind("\n", 0, pos) + 1
+    width = pos - start
+    if not text[start:pos].strip() or text[rest.end() + width:rest.end() + width + 64].lstrip(" \t")[:1] not in JSON_NEXT:
+        return None
+    count = 8
+    while True:
+        if allowance[0] <= 0:
+            raise Unchecked()
+        lines, at = [text[pos]], rest.end()
+        while at < len(text) and len(lines) <= count:
+            end = text.find("\n", at)
+            end = len(text) if end < 0 else end
+            lines.append(text[at + width:end] if end - at > width else "")
+            at = end + 1
+        piece = "\n".join(lines)
+        allowance[0] -= len(piece)
+        try:
+            return decoder.raw_decode(piece)[0]
+        except json.JSONDecodeError as exc:
+            # Lines are whole, so only a failure after the last one is a piece cut short.
+            if at >= len(text) or exc.pos < len(piece.rstrip()):
+                return None
+        except ValueError:
+            # A number too long to convert.
+            return None
+        count *= 8
 
 
 def _starts_line(text, pos):
@@ -1331,11 +1385,26 @@ def _inspect_text(name, text, source=False):
     lowered = text.lower()
     if anywhere and "SCRIPT_HELPERS_PRIVATE_SECURITY_REPORT_V1" in text and MARKER.search(text):
         raise Refused()
+    line_end = covered = 0
+    quote = -1
     for match in CSV_HEADER.finditer(text) if "ruleid" in lowered else ():
         if not anywhere and not _starts_line(text, match.start()):
             continue
-        end = LINE_END.search(text, match.end())
-        candidate = text[match.start():end.start() if end else len(text)]
+        if match.start() < covered:
+            continue
+        if match.start() >= line_end:
+            end = LINE_END.search(text, match.end())
+            line_end = end.start() if end else len(text)
+            quote = -1
+        if quote < match.start():
+            quote = text.find('"', match.start(), line_end)
+            quote = line_end if quote < 0 else quote
+        if quote == line_end:
+            # No quote mark is left on the line: the names after a later match are among these.
+            candidate = text[match.start():line_end]
+            covered = line_end
+        else:
+            candidate = text[match.start():min(line_end, match.start() + HEADER_MAX)]
         try:
             columns = {field.strip().lower() for field in next(csv.reader([candidate]), [])}
             if {"ruleid", "secret"} <= columns or {"ruleid", "fingerprint"} <= columns:
@@ -1359,18 +1428,20 @@ def _inspect_text(name, text, source=False):
     except ValueError:
         pass
     decoder = json.JSONDecoder()
+    allowance = [16 * len(text) + 4 * MIB]
     values = JSON_ANYWHERE if anywhere else JSON_LINE_START
     for match in values.finditer(text) if "{" in text or "[" in text else ():
         if match.start("json") < decoded:
             continue
         try:
-            value, decoded = _json_at(decoder, text, match.start("json"))
+            try:
+                value, decoded = _json_at(decoder, text, match.start("json"), allowance)
+            except ValueError:
+                value = _json_lines(decoder, text, match.start("json"), allowance)
             if structured(value):
                 raise Refused()
         except RecursionError:
             raise Unchecked() from None
-        except ValueError:
-            continue
     if "\x1b" in text:
         text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
         lowered = text.lower()

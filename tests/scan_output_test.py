@@ -216,6 +216,65 @@ class PublicationTests(unittest.TestCase):
                 self.check("--stdin", text=tool + " run\n" + line + "\n", expected=1)
         self.check("--stdin", text=tool + "\nA=RuleID: fixture B=Fingerprint: REDACTED\n", expected=1)
 
+    def test_json_report_with_a_prefix_on_every_line_is_refused(self):
+        def prefixed(prefix, text, end="\n"):
+            return "run output" + end + "".join(prefix + line + end for line in text.splitlines())
+
+        reports = {
+            "report": json.dumps(json.loads(self.report()), indent=2),
+            "native": json.dumps([{"Rule" + "ID": "fixture", "Fingerprint": "REDACTED"}], indent=1),
+        }
+        for kind, text in reports.items():
+            for prefix in ("> ", "2026-12-21T05:00:00.0000000Z ", "scan-1  | ", "[scan] "):
+                with self.subTest(kind=kind, prefix=prefix):
+                    self.assertEqual(self.file_status(prefixed(prefix, text).encode()).returncode, 1)
+            with self.subTest(kind=kind, form="crlf"):
+                self.assertEqual(self.file_status(prefixed("> ", text, "\r\n").encode()).returncode, 1)
+            with self.subTest(kind=kind, form="utf-16-le"):
+                self.assertEqual(self.file_status(prefixed("log | ", text).encode("utf-16-le")).returncode, 1)
+            with self.subTest(kind=kind, form="source"):
+                self.assertEqual(self.file_status(prefixed("> ", text).encode(), "run.sh").returncode, 1)
+        # More findings than the first piece holds.
+        many = json.dumps({"findings": [{"name": "item"}] * 400, "finding_" + "counts": {"total": 400}}, indent=1)
+        self.assertEqual(self.file_status(prefixed("> ", many).encode()).returncode, 1)
+        settings = json.dumps({"name": "build", "items": [{"retries": 3}, ["x"]]}, indent=2)
+        clean = {
+            "quoted settings": prefixed("> ", settings),
+            "log of settings": prefixed("2026-12-21T05:00:00.0000000Z ", settings),
+            "code": 'int main() {\n    return 0;\n}\nconst a = {\n        "k": 1\n};\nitems = [\n          "x", y\n]\n',
+            "unfinished": "> {\n" + '> "name": "build",\n' * 300,
+            "long number": "> [\n> " + "7" * 5000 + "\n> ]\n",
+        }
+        for kind, text in clean.items():
+            with self.subTest(kind=kind):
+                proc = self.file_status(text.encode())
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_long_lines_of_repeated_report_text_take_linear_time(self):
+        tool = "git" + "leaks"
+        name = "Rule" + "ID"
+        lines = {
+            "column name": ("x " + (name + ", ") * 32000).encode(),
+            "quoted column name": ("x " + ('"' + name + '", ') * 16000).encode(),
+            "digits and colons": (tool + " found\n" + "1:" * 24000 + " x\n").encode(),
+        }
+        for kind, data in lines.items():
+            with self.subTest(kind=kind):
+                started = time.monotonic()
+                self.assertEqual(self.file_status(data).returncode, 0)
+                self.assertLess(time.monotonic() - started, 15)
+        # Values that open and never close are not decoded once each to the end of the text.
+        started = time.monotonic()
+        self.assertEqual(self.file_status(b'["a", ' * 9000).returncode, 2)
+        self.assertEqual(self.file_status(b'> [\n' * 300 + b'> "a",\n' * 60000).returncode, 2)
+        self.assertLess(time.monotonic() - started, 15)
+        # A header counts after the repeats, and with a quote mark elsewhere on its line.
+        header = name + ",Commit,File,Secret"
+        for line in ((name + " ") * 40 + header, '"' + name + '","Secret"', 'note "x" ' + header, header + ',"x"',
+                     (name + ', "x", ') * 400 + header):
+            with self.subTest(line=line[:40]):
+                self.assertEqual(self.file_status(line.encode()).returncode, 1)
+
     def test_ordinary_text_and_binary_data_with_nul_bytes_pass(self):
         tool = "git" + "leaks"
         prose = "Release notes\nThe build uses " + tool + " and " + "fox" + "guard in CI.\nSettings: {\"retries\": 3}\n"
