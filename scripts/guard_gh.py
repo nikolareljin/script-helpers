@@ -112,6 +112,8 @@ REFUSED_FLAGS = {
     "--web", "--editor", "--fill", "--fill-first", "--fill-verbose", "--generate-notes",
     "--notes-from-tag", "--recover",
 }
+# Of these, the ones whose text gh would take from the commits or the tag.
+UNCHECKED_SOURCE_FLAGS = {"--fill", "--fill-first", "--fill-verbose", "--generate-notes", "--notes-from-tag"}
 # Their short forms, by group: -e is --env in `variable`, -w is --allow-write in `repo`.
 REFUSED_SHORT_FLAGS = {"pr": {"-w", "-e", "-T"}, "issue": {"-w", "-e", "-T"}, "gist": {"-w"}}
 # Commands whose operands are files gh uploads: (leading operands that are not
@@ -240,14 +242,17 @@ def sending_payload(args, family, verb, verb_index, temp):
         leading = None
     text_flags |= body_flags | operand_values
     value_flags = text_flags | file_flags | field_flags
-    # Options that make gh read a file. gh knows options that take a value and
-    # are not listed here (`pr edit --base`). After one of those gh reads the
-    # next argument as its value and the one after as a new option, so a value
-    # or an operand written like one of these is refused: `--title -Fnotes.md`.
-    reading = file_flags | {"--field", "-F", "--template", "-T", "--recover"}
+    # Options that make gh read a file, the commits or a local repository. gh
+    # knows options that take a value and are not listed here (`pr edit
+    # --base`). After one of those gh reads the next argument as its value and
+    # the one after as a new option, so a value or an operand written like one
+    # of these is refused: `--title -Fnotes.md`.
+    reading = file_flags | {"--field", "-F", "--template", "-T", "--recover"} | UNCHECKED_SOURCE_FLAGS
+    reading |= refused & {"-f", "--source", "-s", "--push"}
 
     def reads_file(token):
-        """Whether gh, taking the argument for options, could read a file: --body-file=x, -F, -sFx."""
+        """Whether gh, taking the argument for options, could read a file, the
+        commits or a local repository: --body-file=x, -F, -sFx, --fill."""
         if token.startswith("--"):
             return token.partition("=")[0] in reading
         # In `-sFx` gh reads each letter as an option until one takes a value.
@@ -312,7 +317,8 @@ def sending_payload(args, family, verb, verb_index, temp):
             value = args[i]
         if flag in field_flags:
             key, separator, field = value.partition("=")
-            if not separator:
+            if not separator and not (family == "api" and key.endswith("[]")):
+                # Only `api` takes a field without a value: `key[]`, an empty array.
                 return None
             # Only a typed field reads a file; a raw one sends "@name" as text.
             if flag in {"--field", "-F"} and field.startswith("@"):

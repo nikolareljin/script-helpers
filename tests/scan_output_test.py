@@ -763,6 +763,8 @@ class PublicationTests(unittest.TestCase):
             ["variable", "set", "FIXTURE", "-e", "production"],
             ["variable", "set", "FIXTURE", "-eproduction"],
             ["workflow", "run", "fixture.yml", "--json"],
+            ["workflow", "run", "fixture.yml", "-f", "labels[]"],
+            [*api, "-F", "labels"],
             ["gist", "create"],
             ["gist", "create", "-"],
             ["gist", "create", "-d", "Fixture"],
@@ -838,6 +840,19 @@ class PublicationTests(unittest.TestCase):
             [*api, "-p", "-f", "--input=" + str(note)],
             ["agent-task", "create", "--base", "-R", "--from-file", str(note)],
             ["issue", "create", "--title", "fixture", "--label", "--body", "--template=" + str(note)],
+        ])
+        refused("a value or an operand written like an option that takes the commits or a local repository", [
+            ["repo", "create", "fixture", "--public", "-d", "--", "--source=" + str(self.base), "--push"],
+            ["repo", "create", "fixture", "--homepage", "--description", "--source=" + str(self.base)],
+            ["repo", "create", "fixture", "--homepage", "--description", "--source", str(self.base)],
+            ["repo", "create", "fixture", "--homepage", "--description", "--source=" + str(self.base), "--gitignore", "--description", "--push"],
+            ["repo", "new", "fixture", "--homepage", "--description", "-s" + str(self.base)],
+            ["repo", "new", "fixture", "--homepage", "--description", "-cs", str(self.base)],
+            ["pr", "create", "--title", "fixture", "--label", "--body", "--fill"],
+            ["pr", "create", "--title", "fixture", "--label", "--body", "--fill-verbose"],
+            ["pr", "create", "--title", "fixture", "--label", "--body", "-f"],
+            ["pr", "new", "--title", "fixture", "--label", "-b", "-df"],
+            ["pr", "create", "--title", "fixture", "--body", "Ready.", "--base", "--", "--fill-first"],
         ])
         # gh runs an alias the user set inside a group, as it runs one at the top.
         refused("a subcommand of a group that is not listed", [
@@ -956,6 +971,12 @@ class PublicationTests(unittest.TestCase):
             ["workflow", "run", "fixture.yml"],
             # A raw field sends "@name" as text; it names no file.
             [*api, "-f", "body=@fixture please look"],
+            # An empty array in `api`: the one field that has no value.
+            [*api, "-F", "labels[]", "-f", "assignees[]"],
+            # A value that starts with a dash and names no such option.
+            ["repo", "create", "fixture", "--private", "--description=-s is short for --source"],
+            ["label", "create", "fixture", "--description", "-s"],
+            ["pr", "edit", "1", "--title", "-f"],
             ["api", "-X", "POST", "repos/fixture/project/issues", "-f", "title=fixture", "-H", "Accept: application/json", "--jq", ".number"],
             ["api", "repos/fixture/project/issues", "-XPOST", "-ftitle=fixture", "-i", "--paginate"],
             ["repo", "create", "fixture", "--template", "fixture/base", "--description", "Fixture", "--private"],

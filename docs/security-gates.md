@@ -978,10 +978,12 @@ How a sending command must be written:
   (`--label=-wontfix`).
 - A value that follows its option as an argument of its own, and an operand
   after `--`, must not be written like an option that reads a file (`-Fnotes.md`,
-  `-sF`, `--body-file`, `--input=payload.json`, `--template`). gh takes it for
-  that option when the option before takes a value the wrapper does not list
-  (`pr edit --base`). Text that starts this way goes in `--body=...` or a body
-  file.
+  `-sF`, `--body-file`, `--input=payload.json`, `--template`) or that takes the
+  text from the commits, the tag or a local repository (`--fill`,
+  `--generate-notes`, `-f` in `pr create`, `--source`, `-s` and `--push` in
+  `repo create`). gh takes it for that option when the option before takes a
+  value the wrapper does not list (`pr edit --base`). Text that starts this way
+  goes in `--body=...` or a body file.
 - `pr create`, `issue create`, `release create`, a comment and a review need a
   body option (`--body`, `--notes` or a file), except `pr review --approve`
   and `comment --delete-last`.
@@ -996,6 +998,8 @@ How a sending command must be written:
 - A path that is not a regular file (a pipe, a terminal, a directory) is
   refused. Use `-` for standard input.
 - A raw field (`-f`, `--raw-field`) sends `@name` as text and names no file.
+- A field needs `key=value`. Only `api` takes one without a value, `key[]`,
+  which is an empty array.
 
 `scripts/security_notice.sh` supplies the shared failure message. It accepts a
 checker name and optional local report path, uses `SH_SECURITY_BRANCH` or GitHub
