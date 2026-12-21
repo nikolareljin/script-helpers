@@ -214,7 +214,8 @@ class PublicationTests(unittest.TestCase):
     def test_ordinary_text_and_binary_data_with_nul_bytes_pass(self):
         tool = "git" + "leaks"
         prose = "Release notes\nThe build uses " + tool + " and " + "fox" + "guard in CI.\nSettings: {\"retries\": 3}\n"
-        noise = random.Random(7).randbytes(1 << 16) if hasattr(random.Random, "randbytes") else os.urandom(1 << 16)
+        source = random.Random(7)
+        noise = bytes(source.getrandbits(8) for _ in range(1 << 16))
         clean = {
             "utf-16-le": prose.encode("utf-16-le"),
             "utf-16-be": prose.encode("utf-16-be"),
@@ -742,8 +743,9 @@ class LargeFileTests(unittest.TestCase):
 
     def test_report_keys_in_utf16_or_nul_padded_data_are_incomplete(self):
         keys = '"finding_' + 'counts": 0'
+        padded = b"\0\0".join(keys.encode()[i:i + 3] for i in range(0, len(keys), 3))
         for form, data in (("utf-8", keys.encode()), ("utf-16-le", keys.encode("utf-16-le")),
-                           ("utf-16-be", keys.encode("utf-16-be")), ("nul padded", b"\0\0".join(keys.encode()[i:i + 3] for i in range(0, len(keys), 3)))):
+                           ("utf-16-be", keys.encode("utf-16-be")), ("nul padded", padded)):
             with self.subTest(form=form):
                 path = self.sparse("service", 65 * MIB, at=9 * MIB, data=data)
                 proc = self.run_check("--file", str(path))
