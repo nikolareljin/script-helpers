@@ -209,6 +209,11 @@ class PublicationTests(unittest.TestCase):
                 self.assertEqual(self.file_status(("A=" + text).encode("utf-16-le")).returncode, 1)
         tool = "git" + "leaks"
         self.check("--stdin", text=tool + "\nA=no " + "leaks found\n", expected=1)
+        status = "no " + "leaks found"
+        for line in ("[2026-12-21T05:00Z] " + status, "2026-12-21T05:00Z " + status, "scan | " + "leaks found: 2",
+                     "(scan) " + status, "step 4 - 3 " + "leaks found", "status: " + status + "."):
+            with self.subTest(line=line):
+                self.check("--stdin", text=tool + " run\n" + line + "\n", expected=1)
         self.check("--stdin", text=tool + "\nA=RuleID: fixture B=Fingerprint: REDACTED\n", expected=1)
 
     def test_ordinary_text_and_binary_data_with_nul_bytes_pass(self):
