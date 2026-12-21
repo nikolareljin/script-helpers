@@ -1309,12 +1309,16 @@ def _inspect(name, raw, depth=0, text_only=False, binary=False, member=None):
         except (OSError, ValueError, tarfile.TarError):
             raise Unchecked() from None
         return True
-    for text in _texts(raw):
-        _inspect_text(name, text)
+    # Source has no NUL bytes, or is UTF-16 with a byte order mark. The other
+    # readings of data with NUL bytes are not source, whatever the file is named.
+    source = name.endswith(SOURCE_SUFFIXES)
+    marked = raw[:2] in (b"\xff\xfe", b"\xfe\xff")
+    for index, text in enumerate(_texts(raw)):
+        _inspect_text(name, text, source and (marked or index == 0))
 
 
-def _inspect_text(name, text):
-    anywhere = not name.endswith(SOURCE_SUFFIXES)
+def _inspect_text(name, text, source=False):
+    anywhere = not source
     if re.search(r"(?m)^[ \t>]*SCRIPT_HELPERS_PRIVATE_SECURITY_REPORT_V1[ \t]*\r?$", text):
         raise Refused()
     # A substring test first: these patterns have no literal start, and a

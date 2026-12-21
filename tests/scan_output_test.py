@@ -236,6 +236,16 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(self.file_status(b"report=$(sed -n 's/^.*Local " + b"report: //p' out)\n", "run.sh").returncode, 0)
         self.assertEqual(self.file_status(self.report().decode().encode("utf-16-le"), "build.py").returncode, 1)
 
+    def test_source_suffix_does_not_cover_data_with_nul_bytes(self):
+        statement = "summary='" + "fox" + "guard: 19 findings'\n"
+        self.assertEqual(self.file_status(statement.encode(), "run.sh").returncode, 0)
+        self.assertEqual(self.file_status(statement.encode("utf-16"), "run.ps1").returncode, 0)
+        for form, data in (("utf-16-le", statement.encode("utf-16-le")), ("utf-16-be", statement.encode("utf-16-be")),
+                           ("nul padded", b"\0" + statement.encode()),
+                           ("json", ("A=" + self.report().decode()).encode("utf-16-le"))):
+            with self.subTest(form=form):
+                self.assertEqual(self.file_status(data, "run.sh").returncode, 1)
+
     def test_archive_inspection_and_encrypted_failure(self):
         raw = io.BytesIO()
         with zipfile.ZipFile(raw, "w") as archive:

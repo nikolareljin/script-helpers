@@ -783,7 +783,9 @@ line counts anywhere on a line. Other report content (JSON, a CSV header,
 native fields and statuses) counts only at the start of a line in `.py`, `.sh`,
 `.ps1`, `.yml` and `.yaml` files, where a statement names a scanner without
 being its output. In every other file it also counts after other text on the
-line.
+line. A file with one of those suffixes is source only without NUL bytes or
+with a byte order mark: its other readings follow the rule for every other
+file.
 
 Objects up to 64 MiB are inspected whole. A larger executable (ELF, Mach-O or
 PE) is read in 8 MiB chunks; each chunk carries the last unfinished line (at
