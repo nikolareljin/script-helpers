@@ -271,7 +271,7 @@ class PublicationTests(unittest.TestCase):
         started = time.monotonic()
         self.assertEqual(self.file_status(b'["a", ' * 9000).returncode, 2)
         self.assertEqual(self.file_status(b'> [\n' * 300 + b'> "a",\n' * 60000).returncode, 2)
-        # The characters before each line of a value count too: they are read on every try.
+        # The characters before each line of a value count too: they are read with it.
         wide = b"p" * 1000
         with self.subTest(kind="characters before each line"):
             self.assertEqual(self.file_status((wide + b"[\n") * 200 + (wide + b'"a",\n') * 2000).returncode, 2)
