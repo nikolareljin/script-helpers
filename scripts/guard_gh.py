@@ -203,10 +203,14 @@ def private_copy(source, temp):
     return str(target)
 
 
-# Where a link destination starts in Markdown: after `](` and after `[label]:`.
-LINK_START = re.compile(r"\]\(\s*|^ {0,3}\[[^\]\n]+\]:\s*", re.M)
-# A destination without angle brackets: no space, and one level of ( ) pairs.
-LINK_TARGET = re.compile(r"(?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\])*\))*")
+# Where a link destination starts in Markdown: after `](` and after `[label]:`
+# at the start of a line, or of a quote or a list item on it (`> [label]:`).
+LINK_START = re.compile(r"\]\(\s*|^[ \t>*+\-0-9.)]*\[(?:\\.|[^\]\\\n])+\]:\s*", re.M)
+# A destination without angle brackets: no space, and ( ) pairs three deep.
+LINK_TARGET = r"(?:\\.|[^\s()\\])*"
+for _ in range(3):
+    LINK_TARGET = r"(?:\\.|[^\s()\\]|\(" + LINK_TARGET + r"\))*"
+LINK_TARGET = re.compile(LINK_TARGET)
 # No path is longer; a body of one long line is then read once, not once per link.
 LINK_LENGTH = 4096
 
@@ -229,19 +233,26 @@ def names_attachment(bodies, attached):
     place of that link, and cannot: it is given the checked copy, under
     another path. `bodies` holds (text, directory of the body file or None)."""
     wanted = {os.path.normcase(os.path.abspath(name)) for name in attached}
+    last = {os.path.basename(path) for path in wanted}
     for text, folder in bodies:
         for target in set(link_targets(text)):
             plain = re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", target)
             for name in {target, plain, unquote(plain, errors="surrogateescape")}:
-                # gh reads a path in a body file from the file's directory, then from here.
-                for base in {folder or os.curdir, os.curdir}:
-                    try:
-                        found = os.path.normcase(os.path.abspath(os.path.join(base, name)))
-                    except ValueError:
-                        # Not a path: a NUL in a body file that is not text.
+                try:
+                    # A path to an attached file ends in its name: most links are
+                    # dropped here, so a body of many links costs no path lookups.
+                    if not any(part in os.path.normcase(name) for part in last):
                         continue
-                    if found in wanted:
-                        return True
+                    # gh reads a path in a body file from the file's directory, then from here.
+                    found = {
+                        os.path.normcase(os.path.abspath(os.path.join(base, name)))
+                        for base in {folder or os.curdir, os.curdir}
+                    }
+                except ValueError:
+                    # Not a path: a NUL in a body file that is not text.
+                    continue
+                if found & wanted:
+                    return True
     return False
 
 

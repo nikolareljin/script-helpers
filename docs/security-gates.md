@@ -969,10 +969,11 @@ has another path, so the wrapper refuses a body that links to a file `--attach`
 names, and says so: the link would stay as written, pointing at a local path,
 and the upload would be added at the end instead. This covers `--body`, a body
 file, standard input and the documents of `issue artifact create`; the link
-forms are `](path)`, `](<path>)` and `[label]: path`, relative to the body
-file's directory or the working directory. Take the link out of the body: gh
-adds the attachment at the end. A file name in plain text (`see shot.png`) is
-not a link.
+forms are `](path)`, `](<path>)` and `[label]: path` (in a quote or a list
+item too), relative to the body file's directory or the working directory. A
+link written inside code counts as well, though gh leaves that one alone. Take
+the link out of the body: gh adds the attachment at the end. A file name in
+plain text (`see shot.png`) is not a link.
 
 How a sending command must be written:
 

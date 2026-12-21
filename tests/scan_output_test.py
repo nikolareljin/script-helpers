@@ -677,6 +677,7 @@ class PublicationTests(unittest.TestCase):
         (work / "docs" / "plan.md").write_text("Plan\n\n![flow](../shot.png)\n")
         (work / "docs" / "near.md").write_text("See ![near](near.png).\n")
         (work / "labels.md").write_text("![flow][shot]\n\n[shot]: ./shot.png\n")
+        (work / "quoted.md").write_text("> ![flow][shot]\n>\n> [shot]: ./shot.png\n")
         (work / "plain.md").write_text("The picture is shot.png.\n")
 
         # A path in a body is read from the working directory.
@@ -700,6 +701,7 @@ class PublicationTests(unittest.TestCase):
             (["issue", "comment", "1", "--body-file", "docs/plan.md", "--attach", "shot.png"], None),
             (["issue", "comment", "1", "-Fdocs/near.md", "--attach", "docs/near.png"], None),
             (["issue", "edit", "1", "--body-file", "labels.md", "--attach", "shot.png"], None),
+            (["issue", "edit", "1", "--body-file", "quoted.md", "--attach", "shot.png"], None),
             (["issue", "comment", "1", "--body-file", "-", "--attach", "shot.png"], "![shot](shot.png)\n"),
             (["issue", "artifact", "create", "1", "docs/plan.md", "--attach", "shot.png"], None),
         ):
@@ -727,6 +729,24 @@ class PublicationTests(unittest.TestCase):
         started = time.monotonic()
         self.assertFalse(guard.names_attachment([("[fixture](a" * 3000, None)], ["shot.png"]))
         self.assertLess(time.monotonic() - started, 20)
+
+        # A link definition is found in a list item and under a label that
+        # holds a bracket; a destination, with ( ) pairs inside one another.
+        for text, name in (
+            ("- [shot]: shot.png", "shot.png"),
+            ("[a\\]b]: <shot.png>", "shot.png"),
+            ("![shot](a((b)).png)", "a((b)).png"),
+        ):
+            with self.subTest(linked=text):
+                self.assertTrue(guard.names_attachment([(text, None)], [name]))
+        self.assertFalse(guard.names_attachment([("see [shot]: shot.png", None)], ["shot.png"]))
+
+        # A link that does not hold the name of an attached file is not
+        # looked up: a body of many links costs one lookup, for the attachment.
+        many = " ".join("[fixture](a%d.png)" % number for number in range(2000))
+        with mock.patch.object(guard.os.path, "abspath", wraps=os.path.abspath) as lookup:
+            self.assertFalse(guard.names_attachment([(many, None)], ["shot.png"]))
+        self.assertEqual(lookup.call_count, 1)
 
     @unittest.skipIf(os.name == "nt", "an argument there is text, never bytes")
     def test_github_cli_checks_an_argument_that_is_not_utf8(self):
