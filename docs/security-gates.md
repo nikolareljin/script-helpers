@@ -963,6 +963,17 @@ gh gets no standard input of its own. The copies of one command need that much
 free space under `TMPDIR`, which the CI installer sets to a directory in the
 runner's temporary directory; they are removed when the command ends.
 
+gh puts an uploaded `--attach` file in place of a link to it in the body
+(`![shot](./shot.png)`), and finds that link by the path of the file. The copy
+has another path, so the wrapper refuses a body that links to a file `--attach`
+names, and says so: the link would stay as written, pointing at a local path,
+and the upload would be added at the end instead. This covers `--body`, a body
+file, standard input and the documents of `issue artifact create`; the link
+forms are `](path)`, `](<path>)` and `[label]: path`, relative to the body
+file's directory or the working directory. Take the link out of the body: gh
+adds the attachment at the end. A file name in plain text (`see shot.png`) is
+not a link.
+
 How a sending command must be written:
 
 - Only `-R`, `--repo` and `--hostname` may stand between a group and its

@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from urllib.parse import unquote
 
 TOOL_NAME = "Security"
 BASH = shutil.which("bash") or "bash"
@@ -131,6 +132,11 @@ FILE_OPERANDS = {
 }
 # These two are groups: only the subcommand named here uploads its operands.
 FILE_OPERAND_SUBCOMMANDS = {("repo", "deploy-key"): {"add"}, ("issue", "artifact"): {"create", "new"}}
+ATTACHED_LINK = (
+    "The body links to a file that --attach names. gh is given a checked copy of the attachment, "
+    "under another path, so it would not put the upload in place of the link. Take the link out of "
+    "the body: gh adds the attachment at the end."
+)
 
 
 def next_word(args, start):
@@ -195,6 +201,51 @@ def private_copy(source, temp):
         with store.open("wb") as copy:
             shutil.copyfileobj(data, copy)
     return str(target)
+
+
+def link_targets(text):
+    """The link destinations in Markdown text, as gh finds them: `](target)`,
+    `](<target>)` and `[label]: target`."""
+    for match in re.finditer(r"\]\(\s*|^ {0,3}\[[^\]\n]+\]:\s*", text, re.M):
+        start = end = match.end()
+        if text.startswith("<", start):
+            end = text.find(">", start)
+            if end > start:
+                yield text[start + 1:end]
+            continue
+        depth = 0
+        while end < len(text) and not text[end].isspace():
+            if text[end] == "\\":
+                end += 1
+            elif text[end] == "(":
+                depth += 1
+            elif text[end] == ")":
+                if not depth:
+                    break
+                depth -= 1
+            end += 1
+        yield text[start:end]
+
+
+def names_attachment(bodies, attached):
+    """Whether a body links to an attached file. gh would put the upload in
+    place of that link, and cannot: it is given the checked copy, under
+    another path. `bodies` holds (text, directory of the body file or None)."""
+    wanted = {os.path.normcase(os.path.abspath(name)) for name in attached}
+    for text, folder in bodies:
+        for target in link_targets(text):
+            plain = re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", target)
+            for name in {target, plain, unquote(plain, errors="surrogateescape")}:
+                # gh reads a path in a body file from the file's directory, then from here.
+                for base in {folder or os.curdir, os.curdir}:
+                    try:
+                        found = os.path.normcase(os.path.abspath(os.path.join(base, name)))
+                    except ValueError:
+                        # Not a path: a NUL in a body file that is not text.
+                        continue
+                    if found in wanted:
+                        return True
+    return False
 
 
 def sending_payload(args, family, verb, verb_index, temp):
@@ -267,13 +318,21 @@ def sending_payload(args, family, verb, verb_index, temp):
     has_body = False
     has_value = False
     positional = False
+    # The files --attach names, as the caller wrote them, and what may link to
+    # one: (text, None) for an option's value, (copy, directory) for a file.
+    attached = []
+    bodies = []
 
-    def add_file(at, before, name, after=""):
+    def add_file(at, before, name, after="", body=True):
         """Copy the file and name the copy in argument `at`; False when it is not a regular file."""
         copy = private_copy(name, temp)
         if copy is None:
             return False
         files.append(copy)
+        if body:
+            bodies.append((Path(copy), os.path.dirname(os.path.abspath(name))))
+        else:
+            attached.append(name)
         rewritten[at] = before + copy + after
         return True
 
@@ -331,7 +390,7 @@ def sending_payload(args, family, verb, verb_index, temp):
             has_body = has_value = True
             if flag == "--attach":
                 name, separator, label = value.partition("#")
-                if not add_file(i, before, name, separator + label):
+                if not add_file(i, before, name, separator + label, body=False):
                     return None
             elif value == "-":
                 path = Path(temp) / "input"
@@ -339,12 +398,14 @@ def sending_payload(args, family, verb, verb_index, temp):
                     path.write_bytes(sys.stdin.buffer.read())
                     path.chmod(0o600)
                 files.append(str(path))
+                bodies.append((path, None))
                 rewritten[i] = before + str(path)
             elif not add_file(i, before, value):
                 return None
         elif flag in body_flags:
             has_body = True
             has_value = has_value or bool(value)
+            bodies.append((value, None))
         i += 1
     if leading is not None:
         # Without a file operand gh reads standard input, which is not checked here.
@@ -361,6 +422,14 @@ def sending_payload(args, family, verb, verb_index, temp):
             if name == "-" or not add_file(at, "", name, separator + label):
                 return None
         has_body = has_body or family == "gist"
+    if attached and family in {"pr", "issue"}:
+        texts_read = [
+            (text.read_bytes().decode("utf-8", "surrogateescape") if isinstance(text, Path) else text, folder)
+            for text, folder in bodies
+        ]
+        if names_attachment(texts_read, attached):
+            print(ATTACHED_LINK, file=sys.stderr, flush=True)
+            return None
     if command == ("variable", "set") and not has_value:
         # gh would read the value from standard input or ask for it.
         return None

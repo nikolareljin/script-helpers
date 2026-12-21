@@ -664,6 +664,64 @@ class PublicationTests(unittest.TestCase):
                 self.assertEqual(sent["file"], self.report().decode())
                 self.assertIn(os.path.normcase(os.path.normpath(sent["path"])), checked_paths)
 
+    def test_github_cli_refuses_a_body_that_links_to_an_attachment(self):
+        # gh puts an upload in place of a body link to the attached file. It
+        # is given a copy under another path, so the link would stay as it is.
+        gh, marker, env = self.fake_gh()
+        work = self.base / "work"
+        (work / "docs").mkdir(parents=True)
+        shot = work / "shot.png"
+        shot.write_bytes(b"picture")
+        (work / "my shot.png").write_bytes(b"picture")
+        (work / "docs" / "near.png").write_bytes(b"picture")
+        (work / "docs" / "plan.md").write_text("Plan\n\n![flow](../shot.png)\n")
+        (work / "docs" / "near.md").write_text("See ![near](near.png).\n")
+        (work / "labels.md").write_text("![flow][shot]\n\n[shot]: ./shot.png\n")
+        (work / "plain.md").write_text("The picture is shot.png.\n")
+
+        # A path in a body is read from the working directory.
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(work)
+
+        def run(args, text=None):
+            marker.unlink(missing_ok=True)
+            if text is None:
+                return self.guarded_gh(gh, env, args)
+            # guarded_gh passes report() as standard input.
+            with mock.patch.object(self, "report", return_value=text.encode()):
+                return self.guarded_gh(gh, env, args, report_on_stdin=True)
+
+        for args, text in (
+            (["pr", "comment", "1", "--body", "See ![shot](shot.png).", "--attach", "shot.png"], None),
+            (["issue", "create", "--title", "fixture", "--body=![shot](./shot.png 'Shot')", "--attach=./shot.png#Shot"], None),
+            (["pr", "edit", "1", "-b[shot](<" + shot.as_posix() + ">)", "--attach", "shot.png"], None),
+            (["pr", "review", "1", "--approve", "--body", "![shot](docs/../shot.png)", "--attach", str(shot)], None),
+            (["issue", "comment", "1", "--body", "![shot](my%20shot.png)", "--attach", "my shot.png"], None),
+            (["issue", "comment", "1", "--body-file", "docs/plan.md", "--attach", "shot.png"], None),
+            (["issue", "comment", "1", "-Fdocs/near.md", "--attach", "docs/near.png"], None),
+            (["issue", "edit", "1", "--body-file", "labels.md", "--attach", "shot.png"], None),
+            (["issue", "comment", "1", "--body-file", "-", "--attach", "shot.png"], "![shot](shot.png)\n"),
+            (["issue", "artifact", "create", "1", "docs/plan.md", "--attach", "shot.png"], None),
+        ):
+            with self.subTest(refused=args[:4]):
+                proc = run(args, text)
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertFalse(marker.exists())
+                self.assertIn("The body links to a file that --attach names.", proc.stderr)
+                self.assertNotIn(str(self.base), proc.stderr)
+        # A file name in the text and a link to another file are sent.
+        for args, text in (
+            (["pr", "comment", "1", "--body", "The picture is shot.png.", "--attach", "shot.png"], None),
+            (["pr", "comment", "1", "--body", "![near](docs/near.png) ![far](https://example.com/shot.png)", "--attach", "shot.png"], None),
+            (["issue", "comment", "1", "--body-file", "plain.md", "--attach", "shot.png#Shot"], None),
+            (["issue", "artifact", "create", "1", "plain.md", "--attach", "shot.png"], None),
+        ):
+            with self.subTest(sent=args[:4]):
+                proc = run(args, text)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertTrue(marker.exists())
+                self.assertNotIn("--attach names", proc.stderr)
+
     @unittest.skipIf(os.name == "nt", "an argument there is text, never bytes")
     def test_github_cli_checks_an_argument_that_is_not_utf8(self):
         # A byte the locale's encoding does not have, as in a Latin-1 file name.
