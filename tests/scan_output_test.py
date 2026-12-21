@@ -275,6 +275,8 @@ class PublicationTests(unittest.TestCase):
         wide = b"p" * 1000
         with self.subTest(kind="characters before each line"):
             self.assertEqual(self.file_status((wide + b"[\n") * 200 + (wide + b'"a",\n') * 2000).returncode, 2)
+        with self.subTest(kind="empty lines"):
+            self.assertEqual(self.file_status(b"\n" * 150000).returncode, 0)
         self.assertLess(time.monotonic() - started, 15)
         # A header counts after the repeats, and with a quote mark elsewhere on its line.
         header = name + ",Commit,File,Secret"
@@ -290,13 +292,15 @@ class PublicationTests(unittest.TestCase):
             "quoted names, far column": '"' + name + '",' + '"Column",' * 200 + '"Fingerprint"',
             "long field": "x " + name + "," + "y" * 140000 + " " + header,
             "line break before the comma": "see " + name + "\n, " + header,
+            "after a name in single quotes": ("'" + name + "', ") * 9000 + "see " + header,
         }
         for kind, line in hidden.items():
             with self.subTest(kind=kind):
                 self.assertEqual(self.file_status(line.encode()).returncode, 1)
         self.assertEqual(self.file_status((name + ',"x",' + far).encode(), "run.sh").returncode, 1)
-        proc = self.file_status((name + "\n,Secret\n").encode())
-        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for line in (name + "\n,Secret\n", "'" + name + "', see " + name + ",Commit,File"):
+            proc = self.file_status(line.encode())
+            self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_ordinary_text_and_binary_data_with_nul_bytes_pass(self):
         tool = "git" + "leaks"

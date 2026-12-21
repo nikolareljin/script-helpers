@@ -1391,12 +1391,18 @@ def _inspect_text(name, text, source=False):
     if anywhere and "SCRIPT_HELPERS_PRIVATE_SECURITY_REPORT_V1" in text and MARKER.search(text):
         raise Refused()
     line_end = covered = 0
-    quote = -1
+    quote = named = -1
     for match in CSV_HEADER.finditer(text) if "ruleid" in lowered else ():
         if not anywhere and not _starts_line(text, match.start()):
             continue
         # A line break between the name and its comma is no header line.
-        if match.start() < covered or "\n" in match.group() or "\r" in match.group():
+        if "\n" in match.group() or "\r" in match.group():
+            continue
+        if match.start() < covered:
+            # Its other names were read with an earlier header on the line.
+            # Its own name is new when other text came before it in its field.
+            if "'" not in match.group() and match.end() <= named:
+                raise Refused(tool="Gitleaks")
             continue
         first = match.start() >= line_end
         if first:
@@ -1408,9 +1414,15 @@ def _inspect_text(name, text, source=False):
             quote = line_end if quote < 0 else quote
         if quote == line_end:
             # No quote mark is left on the line, so every comma ends a field
-            # and the names after a later match are among these.
+            # and the names after a later match are among these. named is
+            # where the last field that makes a header with the first starts.
             fields = text[match.start():line_end].split(",")
             covered = line_end
+            named, at = -1, match.start()
+            for field in fields:
+                if field.strip().lower() in ("secret", "fingerprint"):
+                    named = at
+                at += len(field) + 1
         else:
             candidate = text[match.start():line_end if first else min(line_end, match.start() + HEADER_MAX)]
             try:
@@ -1454,7 +1466,8 @@ def _inspect_text(name, text, source=False):
     if "\x1b" in text:
         text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
         lowered = text.lower()
-    if re.search(r"(?m)^\s*Local(?: security)? report:\s+(?:/|[A-Za-z]:[\\/])", text):
+    # No line break in the leading space: a run of empty lines is read once.
+    if re.search(r"(?m)^[^\S\n]*Local(?: security)? report:\s+(?:/|[A-Za-z]:[\\/])", text):
         raise Refused()
     if anywhere and "report:" in text and LOCAL_REPORT.search(text):
         raise Refused()
