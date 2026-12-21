@@ -64,6 +64,9 @@ NATIVE_RESULT = re.compile(
 # Files where a statement names the scanner without being its output. In these a
 # report counts only at the start of a line; elsewhere it counts after other text too.
 SOURCE_SUFFIXES = (".py", ".sh", ".ps1", ".yml", ".yaml")
+# Files where a statement writes the report marker. In these and in the files
+# above the marker counts only alone on its line; no other rule changes.
+MARKER_SOURCE_SUFFIXES = SOURCE_SUFFIXES + (".js", ".cjs", ".mjs")
 MARKER = re.compile(r"(?<!\w)SCRIPT_HELPERS_PRIVATE_SECURITY_REPORT_V1(?!\w)")
 CSV_HEADER = re.compile(r"""(?i)(?<!\w)["']?RuleID["']?\s*,""")
 # The first CSV header on a line is read to the end of its line. A later one
@@ -1377,18 +1380,20 @@ def _inspect(name, raw, depth=0, text_only=False, binary=False, member=None):
     # readings of data with NUL bytes are not source, whatever the file is named.
     source = name.endswith(SOURCE_SUFFIXES)
     marked = raw[:2] in (b"\xff\xfe", b"\xfe\xff")
+    marker_source = name.endswith(MARKER_SOURCE_SUFFIXES)
     for index, text in enumerate(_texts(raw)):
-        _inspect_text(name, text, source and (marked or index == 0))
+        plain = marked or index == 0
+        _inspect_text(name, text, source and plain, marker_source and plain)
 
 
-def _inspect_text(name, text, source=False):
+def _inspect_text(name, text, source=False, marker_source=False):
     anywhere = not source
     if re.search(r"(?m)^[ \t>]*SCRIPT_HELPERS_PRIVATE_SECURITY_REPORT_V1[ \t]*\r?$", text):
         raise Refused()
     # A substring test first: these patterns have no literal start, and a
     # search of each over a large binary costs more than the rest of the check.
     lowered = text.lower()
-    if anywhere and "SCRIPT_HELPERS_PRIVATE_SECURITY_REPORT_V1" in text and MARKER.search(text):
+    if not marker_source and "SCRIPT_HELPERS_PRIVATE_SECURITY_REPORT_V1" in text and MARKER.search(text):
         raise Refused()
     line_end = covered = 0
     quote = named = -1
@@ -1396,7 +1401,7 @@ def _inspect_text(name, text, source=False):
         if not anywhere and not _starts_line(text, match.start()):
             continue
         # A line break between the name and its comma is no header line.
-        if "\n" in match.group() or "\r" in match.group():
+        if LINE_END.search(match.group()):
             continue
         if match.start() < covered:
             # Its other names were read with an earlier header on the line.

@@ -785,7 +785,9 @@ native fields and statuses) counts only at the start of a line in `.py`, `.sh`,
 being its output. In every other file it also counts after other text on the
 line. A file with one of those suffixes is source only without NUL bytes or
 with a byte order mark: its other readings follow the rule for every other
-file.
+file. The report marker counts only alone on its line in those files and in
+`.js`, `.cjs` and `.mjs` files, where a statement writes it; no other rule
+differs for the three.
 
 A JSON value printed over several lines also counts when each of its lines
 starts with the same number of other characters, as in a quoted reply or a log

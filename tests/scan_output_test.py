@@ -301,6 +301,27 @@ class PublicationTests(unittest.TestCase):
         for line in (name + "\n,Secret\n", "'" + name + "', see " + name + ",Commit,File"):
             proc = self.file_status(line.encode())
             self.assertEqual(proc.returncode, 0, proc.stderr)
+        # Every character that ends a line is a line break before the comma.
+        for end in "\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029":
+            with self.subTest(end=repr(end)):
+                for line in (name + end + ",Secret", "'" + name + "', see " + name + end + ",Secret"):
+                    proc = self.file_status(line.encode())
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(self.file_status(("see " + name + end + ", " + header).encode()).returncode, 1)
+
+    def test_marker_in_a_script_statement_passes_and_alone_on_its_line_is_refused(self):
+        marker = "SCRIPT_HELPERS_PRIVATE_" + "SECURITY_REPORT_V1"
+        statement = "    fs.writeSync(log, '" + marker + "\\n');\n"
+        for name in ("index.cjs", "index.js", "index.mjs"):
+            with self.subTest(name=name):
+                proc = self.file_status(statement.encode(), name)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(self.file_status(("const a = 1;\n" + marker + "\n").encode(), name).returncode, 1)
+                # Only the marker rule differs: other report content counts after other text.
+                self.assertEqual(self.file_status(("const a = " + self.report().decode()).encode(), name).returncode, 1)
+                # A reading of data with NUL bytes is no script statement.
+                self.assertEqual(self.file_status(statement.encode("utf-16-le"), name).returncode, 1)
+        self.assertEqual(self.file_status(statement.encode(), "notes.txt").returncode, 1)
 
     def test_ordinary_text_and_binary_data_with_nul_bytes_pass(self):
         tool = "git" + "leaks"
